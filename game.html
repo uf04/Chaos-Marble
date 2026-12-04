@@ -18,7 +18,6 @@
             color: #2c3e50;
         }
 
-        /* 상단 미니 헤더 */
         .top-hud {
             position: fixed;
             top: 0;
@@ -75,7 +74,6 @@
             box-shadow: none;
         }
 
-        /* 3단 메인 인게임 레이아웃 (비어있는 공간 최소화 + 영역 간 침범 방지) */
         .game-layout {
             width: 100vw;
             height: calc(100vh - 52px);
@@ -88,7 +86,6 @@
             overflow: hidden;
         }
 
-        /* 좌측: 다른 플레이어 영역 (가상 3등분 슬롯 고정) */
         .opponents-column {
             height: 100%;
             min-width: 0;
@@ -221,7 +218,6 @@
             font-size: 19px;
         }
 
-        /* 상대방 비공개 증강 슬롯 (실버/골드/프리즘 색상만 표시) */
         .secret-augments-row {
             display: flex;
             align-items: center;
@@ -275,7 +271,6 @@
             color: #95a5a6;
         }
 
-        /* 중앙: 보드판 영역 (다른 영역 침범 방지) */
         .board-center-stage {
             width: 100%;
             height: 100%;
@@ -295,7 +290,6 @@
             flex-shrink: 0;
         }
 
-        /* 우측: 나의 영역 + 주사위 + 증강 보관함 */
         .my-column {
             height: 100%;
             min-width: 0;
@@ -342,7 +336,6 @@
             color: #c0392b;
         }
 
-        /* 주사위 굴리기 영역 */
         .dice-panel {
             background: rgba(255, 255, 255, 0.96);
             border: 3px solid #e67e22;
@@ -389,6 +382,12 @@
             justify-content: center;
             font-size: 31px;
             color: #2c3e50;
+            transition: transform 0.12s;
+        }
+
+        .die-box.rolling {
+            transform: scale(1.08) rotate(8deg);
+            border-color: #e67e22;
         }
 
         .roll-dice-btn {
@@ -420,7 +419,6 @@
             cursor: not-allowed;
         }
 
-        /* 내 증강 카드 보관함 영역 */
         .my-augments-panel {
             flex: 1;
             min-height: 150px;
@@ -507,25 +505,21 @@
     <header class="top-hud">
         <div class="hud-left-group">
             <div class="room-pill" id="hud-room-code">ROOM: -</div>
-            <div class="turn-banner" id="hud-turn-status">게임 준비 완료 · UI 배치 모드</div>
+            <div class="turn-banner" id="hud-turn-status">1순서 턴 · 주사위를 굴려주세요</div>
         </div>
         <button class="lobby-back-btn" onclick="returnToLobby()">나가기</button>
     </header>
 
     <main class="game-layout">
-        <!-- 좌측: 본인을 제외한 다른 플레이어 영역 (가상 3등분 고정) -->
         <aside class="opponents-column" id="opponents-container">
             <div class="panel-section-title">상대 플레이어 현황</div>
         </aside>
 
-        <!-- 중앙: 9x9 카오스 마블 보드판 -->
         <section class="board-center-stage" id="board-center-stage">
             <div id="phaser-game-container"></div>
         </section>
 
-        <!-- 우측: 나의 영역 + 주사위 굴리기 + 증강 카드 보관함 -->
         <aside class="my-column">
-            <!-- 1. 나의 영역 -->
             <section class="my-profile-card" id="my-profile-card">
                 <div class="player-header-row">
                     <div class="player-identity">
@@ -541,7 +535,6 @@
                 </div>
             </section>
 
-            <!-- 2. 주사위 굴리는 영역 -->
             <section class="dice-panel">
                 <div class="dice-panel-title">
                     <span>🎲 주사위 컨트롤</span>
@@ -554,7 +547,6 @@
                 <button class="roll-dice-btn" id="btn-roll-dice" type="button">주사위 굴리기</button>
             </section>
 
-            <!-- 3. 내 증강 카드 보관함 -->
             <section class="my-augments-panel">
                 <div class="aug-vault-header">
                     <span>✨ 내 증강 카드 보관함</span>
@@ -572,10 +564,10 @@
         const savedPlayers = JSON.parse(sessionStorage.getItem('chaosMarblePlayers') || '[]');
 
         const PLAYER_COLORS = [
-            { hex: '#e74c3c', name: '빨강' },
-            { hex: '#3498db', name: '파랑' },
-            { hex: '#2ecc71', name: '초록' },
-            { hex: '#9b59b6', name: '보라' }
+            { hex: '#e74c3c', phaser: 0xe74c3c, name: '빨강' },
+            { hex: '#3498db', phaser: 0x3498db, name: '파랑' },
+            { hex: '#2ecc71', phaser: 0x2ecc71, name: '초록' },
+            { hex: '#9b59b6', phaser: 0x9b59b6, name: '보라' }
         ];
 
         const AUGMENT_TIER_LABEL = {
@@ -596,27 +588,54 @@
                     { name: '현우', isHost: false }
                 ];
 
-            return baseList.map((p, idx) => ({
-                name: p.name,
-                isHost: !!p.isHost,
-                order: idx + 1,
-                colorHex: PLAYER_COLORS[idx % PLAYER_COLORS.length].hex,
-                money: 300,
-                augments: idx === 0
-                    ? [
-                        { tier: 'gold', name: '황금 주사위', desc: '더블이 나올 때마다 보너스 +30만 원을 획득합니다.' },
-                        { tier: 'prism', name: '혼돈의 부동산왕', desc: '내 땅 통행료가 1.5배 증가하고 인수 비용이 20% 비싸집니다.' }
-                    ]
-                    : idx === 1
-                        ? [{ tier: 'silver' }, { tier: 'gold' }]
-                        : idx === 2
-                            ? [{ tier: 'prism' }]
-                            : []
-            }));
+            return baseList.map((p, idx) => {
+                const palette = PLAYER_COLORS[idx % PLAYER_COLORS.length];
+                return {
+                    id: `p_${idx + 1}`,
+                    name: p.name,
+                    isHost: !!p.isHost,
+                    order: idx + 1,
+                    colorHex: palette.hex,
+                    colorPhaser: palette.phaser,
+                    money: 300,
+                    tileIndex: 0,
+                    augments: idx === 0
+                        ? [
+                            { tier: 'gold', name: '황금 주사위', desc: '더블이 나올 때마다 보너스 +30만 원을 획득합니다.' },
+                            { tier: 'prism', name: '혼돈의 부동산왕', desc: '내 땅 통행료가 1.5배 증가하고 인수 비용이 20% 비싸집니다.' }
+                        ]
+                        : idx === 1
+                            ? [{ tier: 'silver' }, { tier: 'gold' }]
+                            : idx === 2
+                                ? [{ tier: 'prism' }]
+                                : []
+                };
+            });
         }
 
         let gamePlayers = createInitialGamePlayers(savedPlayers);
         let currentTurnOrder = 1;
+        let isRollingOrMoving = false;
+        let activeBoardScene = null;
+
+        function getCurrentTurnPlayer() {
+            return gamePlayers.find((p) => p.order === currentTurnOrder) || gamePlayers[0];
+        }
+
+        function updateTurnBanner(extraText = '') {
+            const turnPlayer = getCurrentTurnPlayer();
+            const banner = document.getElementById('hud-turn-status');
+            const rollBtn = document.getElementById('btn-roll-dice');
+
+            if (extraText) {
+                banner.innerText = extraText;
+            } else if (isRollingOrMoving) {
+                banner.innerText = `${turnPlayer.order}순서(${turnPlayer.name}) 시계방향 이동 중...`;
+            } else {
+                banner.innerText = `${turnPlayer.order}순서(${turnPlayer.name}) 턴 · 주사위를 굴려주세요`;
+            }
+            rollBtn.disabled = isRollingOrMoving;
+        }
 
         function renderOpponentSlot(opp) {
             if (!opp) {
@@ -683,7 +702,6 @@
                 `).join('');
             }
 
-            // 가상 3등분 슬롯(0, 1, 2)을 항상 렌더링해 인원 수(1~3명)에 관계없이 비율 일정 유지
             const fixedSlotsHtml = [0, 1, 2]
                 .map((slotIdx) => renderOpponentSlot(opponents[slotIdx] || null))
                 .join('');
@@ -695,6 +713,8 @@
                     ${fixedSlotsHtml}
                 </div>
             `;
+
+            updateTurnBanner();
         }
 
         renderSidePanels(gamePlayers);
@@ -707,9 +727,13 @@
         });
 
         socket.on('gameSessionSynced', ({ players }) => {
-            if (players && players.length > 0) {
+            if (players && players.length > 0 && !isRollingOrMoving) {
                 gamePlayers = createInitialGamePlayers(players);
+                currentTurnOrder = 1;
                 renderSidePanels(gamePlayers);
+                if (activeBoardScene) {
+                    activeBoardScene.rebuildPawns();
+                }
             }
         });
 
@@ -717,7 +741,7 @@
             window.location.href = 'index.html';
         }
 
-        // 9x9 외곽 32칸 좌표 정의
+        // 9x9 외곽 32칸 좌표 정의 (출발 (0,0) -> 시계방향으로 0~31번 인덱스 생성)
         const CORNERS = {
             START:    { x: 0, y: 0, cornerKey: 'start',    label: '출발',       color: 0x2ecc71, border: 0x1e8449 },
             DOOR:     { x: 0, y: 8, cornerKey: 'door',     label: '어디로든문', color: 0xd6eaf8, border: 0x2980b9 },
@@ -1184,23 +1208,199 @@
         class ChaosBoardScene extends Phaser.Scene {
             constructor() {
                 super({ key: 'ChaosBoardScene' });
+                this.tiles32 = [];
+                this.cellSize = 60;
+                this.padding = 12;
+                this.pawnContainers = new Map();
+                this.pawnLayer = null;
+            }
+
+            toPixel(x, y) {
+                const col = 8 - x;
+                const row = 8 - y;
+                return {
+                    left: this.padding + col * this.cellSize,
+                    top: this.padding + row * this.cellSize,
+                    centerX: this.padding + (col + 0.5) * this.cellSize,
+                    centerY: this.padding + (row + 0.5) * this.cellSize
+                };
+            }
+
+            // 동일 칸에 있는 말들끼리 겹치지 않도록 4분할 오프셋 계산
+            getPawnSlotOffset(slotIndex, totalInTile) {
+                if (totalInTile <= 1) return { dx: 0, dy: 0 };
+                const spread = this.cellSize * 0.21;
+                const offsets = [
+                    { dx: -spread, dy: -spread },
+                    { dx:  spread, dy: -spread },
+                    { dx: -spread, dy:  spread },
+                    { dx:  spread, dy:  spread }
+                ];
+                return offsets[slotIndex % offsets.length];
+            }
+
+            getPawnWorldPosition(player, overrideTileIndex = null) {
+                const idx = overrideTileIndex !== null ? overrideTileIndex : (player.tileIndex || 0);
+                const tile = this.tiles32[idx] || this.tiles32[0];
+                const basePos = this.toPixel(tile.x, tile.y);
+
+                const sameTilePlayers = gamePlayers.filter((p) => (p.tileIndex || 0) === idx);
+                const slotIdx = Math.max(0, sameTilePlayers.findIndex((p) => p.id === player.id));
+                const offset = this.getPawnSlotOffset(slotIdx, sameTilePlayers.length);
+
+                return {
+                    x: basePos.centerX + offset.dx,
+                    y: basePos.centerY + offset.dy
+                };
+            }
+
+            createPawnVisual(player) {
+                const radius = Math.max(10, Math.min(15, this.cellSize * 0.19));
+                const container = this.add.container(0, 0);
+
+                // 바닥 그림자
+                const shadow = this.add.graphics();
+                shadow.fillStyle(0x000000, 0.25);
+                shadow.fillEllipse(0, radius * 0.72, radius * 1.7, radius * 0.85);
+
+                // 말 본체 (플레이어 고유 색깔)
+                const body = this.add.graphics();
+                body.fillStyle(player.colorPhaser, 1);
+                body.fillCircle(0, 0, radius);
+                body.lineStyle(2.5, 0xffffff, 1);
+                body.strokeCircle(0, 0, radius);
+                body.lineStyle(1.4, 0x2c3e50, 0.55);
+                body.strokeCircle(0, 0, radius + 1.2);
+
+                // 상단 광택 하이라이트
+                const shine = this.add.graphics();
+                shine.fillStyle(0xffffff, 0.42);
+                shine.fillCircle(-radius * 0.32, -radius * 0.32, radius * 0.28);
+
+                // 순번 텍스트
+                const orderLabel = this.add.text(0, 0, String(player.order), {
+                    fontFamily: 'Jua',
+                    fontSize: `${Math.max(11, Math.round(radius * 1.05))}px`,
+                    color: '#ffffff',
+                    stroke: '#2c3e50',
+                    strokeThickness: 2.5
+                }).setOrigin(0.5);
+
+                container.add([shadow, body, shine, orderLabel]);
+                container.setDepth(30 + player.order);
+                return container;
+            }
+
+            rebuildPawns() {
+                if (!this.pawnLayer) return;
+                this.pawnLayer.removeAll(true);
+                this.pawnContainers.clear();
+
+                gamePlayers.forEach((player) => {
+                    const container = this.createPawnVisual(player);
+                    const pos = this.getPawnWorldPosition(player);
+                    container.setPosition(pos.x, pos.y);
+                    this.pawnLayer.add(container);
+                    this.pawnContainers.set(player.id, container);
+                });
+            }
+
+            refreshAllPawnPositions(skipPlayerId = null) {
+                gamePlayers.forEach((player) => {
+                    if (player.id === skipPlayerId) return;
+                    const container = this.pawnContainers.get(player.id);
+                    if (!container) return;
+                    const pos = this.getPawnWorldPosition(player);
+                    this.tweens.add({
+                        targets: container,
+                        x: pos.x,
+                        y: pos.y,
+                        duration: 140,
+                        ease: 'Sine.easeOut'
+                    });
+                });
+            }
+
+            // 시계방향으로 한 칸씩 점프하며 이동
+            movePlayerClockwise(player, steps, onComplete) {
+                const container = this.pawnContainers.get(player.id);
+                if (!container || steps <= 0) {
+                    if (onComplete) onComplete();
+                    return;
+                }
+
+                let remaining = steps;
+
+                const stepOnce = () => {
+                    if (remaining <= 0) {
+                        this.refreshAllPawnPositions();
+                        if (onComplete) onComplete();
+                        return;
+                    }
+
+                    const prevIndex = player.tileIndex || 0;
+                    const nextIndex = (prevIndex + 1) % this.tiles32.length;
+
+                    // 출발(0번) 칸을 한 바퀴 돌아 통과할 때 보너스 지급
+                    if (nextIndex === 0) {
+                        player.money += 100;
+                        renderSidePanels(gamePlayers);
+                    }
+
+                    player.tileIndex = nextIndex;
+                    remaining -= 1;
+
+                    const targetTile = this.tiles32[nextIndex];
+                    const basePos = this.toPixel(targetTile.x, targetTile.y);
+                    const sameTilePlayers = gamePlayers.filter((p) => (p.tileIndex || 0) === nextIndex);
+                    const slotIdx = Math.max(0, sameTilePlayers.findIndex((p) => p.id === player.id));
+                    const offset = this.getPawnSlotOffset(slotIdx, sameTilePlayers.length);
+
+                    const destX = basePos.centerX + offset.dx;
+                    const destY = basePos.centerY + offset.dy;
+
+                    this.tweens.add({
+                        targets: container,
+                        x: destX,
+                        y: destY - 10,
+                        scaleX: 1.16,
+                        scaleY: 1.16,
+                        duration: 95,
+                        ease: 'Quad.easeOut',
+                        onComplete: () => {
+                            this.tweens.add({
+                                targets: container,
+                                x: destX,
+                                y: destY,
+                                scaleX: 1,
+                                scaleY: 1,
+                                duration: 95,
+                                ease: 'Bounce.easeOut',
+                                onComplete: stepOnce
+                            });
+                        }
+                    });
+                };
+
+                stepOnce();
             }
 
             create() {
+                activeBoardScene = this;
                 const size = this.scale.width;
-                const padding = 12;
-                const boardSize = size - padding * 2;
-                const cellSize = boardSize / 9;
+                this.padding = 12;
+                const boardSize = size - this.padding * 2;
+                this.cellSize = boardSize / 9;
 
                 const bg = this.add.graphics();
                 bg.fillStyle(0xfffaf0, 1);
-                bg.fillRoundedRect(padding - 6, padding - 6, boardSize + 12, boardSize + 12, 16);
+                bg.fillRoundedRect(this.padding - 6, this.padding - 6, boardSize + 12, boardSize + 12, 16);
                 bg.lineStyle(3.5, 0xf39c12, 1);
-                bg.strokeRoundedRect(padding - 6, padding - 6, boardSize + 12, boardSize + 12, 16);
+                bg.strokeRoundedRect(this.padding - 6, this.padding - 6, boardSize + 12, boardSize + 12, 16);
 
-                const innerX = padding + cellSize;
-                const innerY = padding + cellSize;
-                const innerSize = cellSize * 7;
+                const innerX = this.padding + this.cellSize;
+                const innerY = this.padding + this.cellSize;
+                const innerSize = this.cellSize * 7;
                 const centerBg = this.add.graphics();
                 centerBg.fillStyle(0xe8f8f5, 0.94);
                 centerBg.fillRoundedRect(innerX + 2, innerY + 2, innerSize - 4, innerSize - 4, 12);
@@ -1219,36 +1419,25 @@
                     color: '#566573'
                 }).setOrigin(0.5);
 
-                const toPixel = (x, y) => {
-                    const col = 8 - x;
-                    const row = 8 - y;
-                    return {
-                        left: padding + col * cellSize,
-                        top: padding + row * cellSize,
-                        centerX: padding + (col + 0.5) * cellSize,
-                        centerY: padding + (row + 0.5) * cellSize
-                    };
-                };
+                const iconScale = Math.max(1.0, this.cellSize / 62);
+                this.tiles32 = buildOuterTiles32();
 
-                const iconScale = Math.max(1.0, cellSize / 62);
-                const tiles = buildOuterTiles32();
-
-                tiles.forEach((tile) => {
-                    const pos = toPixel(tile.x, tile.y);
+                this.tiles32.forEach((tile) => {
+                    const pos = this.toPixel(tile.x, tile.y);
                     const isCorner = tile.type === 'corner';
                     const isAugment = tile.type === 'augment';
                     const isProperty = tile.type === 'property';
 
                     if (isAugment) {
-                        renderShinyAugmentTile(this, tile, pos, cellSize);
+                        renderShinyAugmentTile(this, tile, pos, this.cellSize);
                         return;
                     }
 
                     const g = this.add.graphics();
                     g.fillStyle(tile.color, 1);
-                    g.fillRoundedRect(pos.left + 1.5, pos.top + 1.5, cellSize - 3, cellSize - 3, isCorner ? 9 : 6);
+                    g.fillRoundedRect(pos.left + 1.5, pos.top + 1.5, this.cellSize - 3, this.cellSize - 3, isCorner ? 9 : 6);
                     g.lineStyle(isCorner ? 3.2 : isProperty ? 2.2 : 1.6, tile.border, 1);
-                    g.strokeRoundedRect(pos.left + 1.5, pos.top + 1.5, cellSize - 3, cellSize - 3, isCorner ? 9 : 6);
+                    g.strokeRoundedRect(pos.left + 1.5, pos.top + 1.5, this.cellSize - 3, this.cellSize - 3, isCorner ? 9 : 6);
 
                     if (isCorner) {
                         if (tile.cornerKey === 'start') {
@@ -1261,14 +1450,14 @@
                                 strokeThickness: 3.5
                             }).setOrigin(0.5);
 
-                            drawStartLeftArrow(this, pos.centerX, pos.top + cellSize * 0.77, cellSize);
+                            drawStartLeftArrow(this, pos.centerX, pos.top + this.cellSize * 0.77, this.cellSize);
                         } else {
-                            drawCornerGraphic(this, tile.cornerKey, pos.centerX, pos.top + cellSize * 0.42, cellSize);
+                            drawCornerGraphic(this, tile.cornerKey, pos.centerX, pos.top + this.cellSize * 0.42, this.cellSize);
 
                             const labelColor = tile.cornerKey === 'roulette' ? '#ffffff' : '#2c3e50';
                             const strokeColor = tile.cornerKey === 'roulette' ? '#2c3e50' : '#ffffff';
 
-                            this.add.text(pos.centerX, pos.top + cellSize * 0.82, tile.label, {
+                            this.add.text(pos.centerX, pos.top + this.cellSize * 0.82, tile.label, {
                                 fontFamily: 'Jua',
                                 fontSize: '10.5px',
                                 color: labelColor,
@@ -1278,29 +1467,88 @@
                             }).setOrigin(0.5);
                         }
                     } else if (isProperty) {
-                        drawLandmarkGraphic(this, tile.icon, pos.centerX, pos.top + cellSize * 0.24, iconScale);
+                        drawLandmarkGraphic(this, tile.icon, pos.centerX, pos.top + this.cellSize * 0.24, iconScale);
 
-                        this.add.text(pos.centerX, pos.top + cellSize * 0.48, tile.landmark, {
+                        this.add.text(pos.centerX, pos.top + this.cellSize * 0.48, tile.landmark, {
                             fontFamily: 'Jua',
                             fontSize: '9.5px',
                             color: '#34495e'
                         }).setOrigin(0.5);
 
-                        this.add.text(pos.centerX, pos.top + cellSize * 0.69, tile.city, {
+                        this.add.text(pos.centerX, pos.top + this.cellSize * 0.69, tile.city, {
                             fontFamily: 'Jua',
                             fontSize: '14.5px',
                             color: '#1f2d3d'
                         }).setOrigin(0.5);
 
-                        this.add.text(pos.centerX, pos.top + cellSize * 0.88, `${tile.price}만`, {
+                        this.add.text(pos.centerX, pos.top + this.cellSize * 0.88, `${tile.price}만`, {
                             fontFamily: 'Jua',
                             fontSize: '10.5px',
                             color: '#7f8c8d'
                         }).setOrigin(0.5);
                     }
                 });
+
+                this.pawnLayer = this.add.layer();
+                this.pawnLayer.setDepth(30);
+                this.rebuildPawns();
             }
         }
+
+        // 주사위 굴리기 버튼 이벤트
+        const rollDiceBtn = document.getElementById('btn-roll-dice');
+        const die1El = document.getElementById('die-1');
+        const die2El = document.getElementById('die-2');
+        const diceSumLabel = document.getElementById('dice-sum-label');
+
+        rollDiceBtn.addEventListener('click', () => {
+            if (isRollingOrMoving || !activeBoardScene) return;
+
+            isRollingOrMoving = true;
+            updateTurnBanner();
+
+            die1El.classList.add('rolling');
+            die2El.classList.add('rolling');
+            diceSumLabel.innerText = '굴리는 중...';
+
+            let tick = 0;
+            const totalTicks = 8;
+            const rollTimer = setInterval(() => {
+                tick += 1;
+                die1El.innerText = String(Math.floor(Math.random() * 6) + 1);
+                die2El.innerText = String(Math.floor(Math.random() * 6) + 1);
+
+                if (tick >= totalTicks) {
+                    clearInterval(rollTimer);
+                    const d1 = Math.floor(Math.random() * 6) + 1;
+                    const d2 = Math.floor(Math.random() * 6) + 1;
+                    const totalSteps = d1 + d2;
+
+                    die1El.innerText = String(d1);
+                    die2El.innerText = String(d2);
+                    die1El.classList.remove('rolling');
+                    die2El.classList.remove('rolling');
+                    diceSumLabel.innerText = `${d1} + ${d2} = ${totalSteps}칸`;
+
+                    const activePlayer = getCurrentTurnPlayer();
+                    updateTurnBanner(`${activePlayer.order}순서(${activePlayer.name}) · ${totalSteps}칸 시계방향 이동!`);
+
+                    activeBoardScene.movePlayerClockwise(activePlayer, totalSteps, () => {
+                        const landedTile = activeBoardScene.tiles32[activePlayer.tileIndex];
+                        const tileName = landedTile.city || landedTile.label || `(${landedTile.x},${landedTile.y})`;
+
+                        // 다음 순서로 턴 넘김
+                        const currentIdx = gamePlayers.findIndex((p) => p.id === activePlayer.id);
+                        const nextPlayer = gamePlayers[(currentIdx + 1) % gamePlayers.length];
+                        currentTurnOrder = nextPlayer.order;
+
+                        isRollingOrMoving = false;
+                        renderSidePanels(gamePlayers);
+                        updateTurnBanner(`${activePlayer.name} → [${tileName}] 도착 · 다음 ${nextPlayer.order}순서(${nextPlayer.name}) 턴`);
+                    });
+                }
+            }, 65);
+        });
 
         function computeSafeBoardSize() {
             const stageEl = document.getElementById('board-center-stage');
@@ -1326,7 +1574,10 @@
             const nextSize = computeSafeBoardSize();
             if (phaserGame && phaserGame.scale && Math.abs(phaserGame.scale.width - nextSize) >= 4) {
                 phaserGame.scale.resize(nextSize, nextSize);
-                phaserGame.scene.getScene('ChaosBoardScene').scene.restart();
+                const scene = phaserGame.scene.getScene('ChaosBoardScene');
+                if (scene) {
+                    scene.scene.restart();
+                }
             }
         });
     </script>
