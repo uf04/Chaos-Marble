@@ -741,7 +741,10 @@
             window.location.href = 'index.html';
         }
 
-        // 9x9 외곽 32칸 좌표 정의 (출발 (0,0) -> 시계방향으로 0~31번 인덱스 생성)
+        // 9x9 외곽 32칸 좌표 정의
+        // 화면 좌표 매핑(col = 8 - x, row = 8 - y) 기준:
+        // (0,0)=우하단(출발), (8,0)=우상단(감옥), (8,8)=좌상단(카오스룰렛), (0,8)=좌하단(어디로든문)
+        // 따라서 화면 기준 시계방향 순서는 (0,0) -> (8,0) -> (8,8) -> (0,8) -> (0,0) 입니다.
         const CORNERS = {
             START:    { x: 0, y: 0, cornerKey: 'start',    label: '출발',       color: 0x2ecc71, border: 0x1e8449 },
             DOOR:     { x: 0, y: 8, cornerKey: 'door',     label: '어디로든문', color: 0xd6eaf8, border: 0x2980b9 },
@@ -788,10 +791,14 @@
 
         function buildOuterTiles32() {
             const tiles = [];
-            for (let y = 0; y <= 8; y++) tiles.push({ index: tiles.length, x: 0, y });
-            for (let x = 1; x <= 8; x++) tiles.push({ index: tiles.length, x, y: 8 });
-            for (let y = 7; y >= 0; y--) tiles.push({ index: tiles.length, x: 8, y });
-            for (let x = 7; x >= 1; x--) tiles.push({ index: tiles.length, x, y: 0 });
+            // 1. 우하단(0,0) -> 우상단(8,0) (위로 올라감)
+            for (let x = 0; x <= 8; x++) tiles.push({ index: tiles.length, x, y: 0 });
+            // 2. 우상단(8,1) -> 좌상단(8,8) (왼쪽으로 이동)
+            for (let y = 1; y <= 8; y++) tiles.push({ index: tiles.length, x: 8, y });
+            // 3. 좌상단(7,8) -> 좌하단(0,8) (아래로 내려감)
+            for (let x = 7; x >= 0; x--) tiles.push({ index: tiles.length, x, y: 8 });
+            // 4. 좌하단(0,7) -> 우하단(0,1) (오른쪽으로 이동)
+            for (let y = 7; y >= 1; y--) tiles.push({ index: tiles.length, x: 0, y });
 
             return tiles.map((tile) => {
                 if (tile.x === 0 && tile.y === 0) return { ...tile, type: 'corner', ...CORNERS.START };
@@ -1226,7 +1233,6 @@
                 };
             }
 
-            // 동일 칸에 있는 말들끼리 겹치지 않도록 4분할 오프셋 계산
             getPawnSlotOffset(slotIndex, totalInTile) {
                 if (totalInTile <= 1) return { dx: 0, dy: 0 };
                 const spread = this.cellSize * 0.21;
@@ -1258,12 +1264,10 @@
                 const radius = Math.max(10, Math.min(15, this.cellSize * 0.19));
                 const container = this.add.container(0, 0);
 
-                // 바닥 그림자
                 const shadow = this.add.graphics();
                 shadow.fillStyle(0x000000, 0.25);
                 shadow.fillEllipse(0, radius * 0.72, radius * 1.7, radius * 0.85);
 
-                // 말 본체 (플레이어 고유 색깔)
                 const body = this.add.graphics();
                 body.fillStyle(player.colorPhaser, 1);
                 body.fillCircle(0, 0, radius);
@@ -1272,12 +1276,10 @@
                 body.lineStyle(1.4, 0x2c3e50, 0.55);
                 body.strokeCircle(0, 0, radius + 1.2);
 
-                // 상단 광택 하이라이트
                 const shine = this.add.graphics();
                 shine.fillStyle(0xffffff, 0.42);
                 shine.fillCircle(-radius * 0.32, -radius * 0.32, radius * 0.28);
 
-                // 순번 텍스트
                 const orderLabel = this.add.text(0, 0, String(player.order), {
                     fontFamily: 'Jua',
                     fontSize: `${Math.max(11, Math.round(radius * 1.05))}px`,
@@ -1321,7 +1323,6 @@
                 });
             }
 
-            // 시계방향으로 한 칸씩 점프하며 이동
             movePlayerClockwise(player, steps, onComplete) {
                 const container = this.pawnContainers.get(player.id);
                 if (!container || steps <= 0) {
@@ -1341,7 +1342,6 @@
                     const prevIndex = player.tileIndex || 0;
                     const nextIndex = (prevIndex + 1) % this.tiles32.length;
 
-                    // 출발(0번) 칸을 한 바퀴 돌아 통과할 때 보너스 지급
                     if (nextIndex === 0) {
                         player.money += 100;
                         renderSidePanels(gamePlayers);
@@ -1495,7 +1495,6 @@
             }
         }
 
-        // 주사위 굴리기 버튼 이벤트
         const rollDiceBtn = document.getElementById('btn-roll-dice');
         const die1El = document.getElementById('die-1');
         const die2El = document.getElementById('die-2');
@@ -1537,7 +1536,6 @@
                         const landedTile = activeBoardScene.tiles32[activePlayer.tileIndex];
                         const tileName = landedTile.city || landedTile.label || `(${landedTile.x},${landedTile.y})`;
 
-                        // 다음 순서로 턴 넘김
                         const currentIdx = gamePlayers.findIndex((p) => p.id === activePlayer.id);
                         const nextPlayer = gamePlayers[(currentIdx + 1) % gamePlayers.length];
                         currentTurnOrder = nextPlayer.order;
