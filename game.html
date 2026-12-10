@@ -38,6 +38,7 @@
             display: flex;
             align-items: center;
             gap: 10px;
+            min-width: 0;
         }
 
         .room-pill {
@@ -47,6 +48,7 @@
             padding: 3px 12px;
             border-radius: 12px;
             font-size: 17px;
+            flex-shrink: 0;
         }
 
         .turn-banner {
@@ -56,6 +58,9 @@
             padding: 3px 14px;
             border-radius: 12px;
             font-size: 16px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .lobby-back-btn {
@@ -68,6 +73,7 @@
             font-size: 15px;
             cursor: pointer;
             box-shadow: 0 3px 0 #c0392b;
+            flex-shrink: 0;
         }
         .lobby-back-btn:active {
             transform: translateY(2px);
@@ -194,6 +200,15 @@
             border-radius: 9px;
             padding: 2px 8px;
             font-size: 13px;
+            flex-shrink: 0;
+        }
+
+        .jail-pill {
+            background: #2c3e50;
+            color: #fff;
+            border-radius: 8px;
+            padding: 2px 7px;
+            font-size: 12px;
             flex-shrink: 0;
         }
 
@@ -499,6 +514,111 @@
             color: #4d5656;
             line-height: 1.35;
         }
+
+        /* 타일 상호작용 모달 */
+        .modal-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.48);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 50;
+            padding: 16px;
+        }
+
+        .modal-backdrop.open {
+            display: flex;
+        }
+
+        .modal-card {
+            width: 100%;
+            max-width: 440px;
+            background: #fffaf0;
+            border: 3.5px solid #f39c12;
+            border-radius: 20px;
+            padding: 20px;
+            box-shadow: 0 14px 32px rgba(0, 0, 0, 0.28);
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .modal-title {
+            font-size: 24px;
+            color: #2c3e50;
+            text-align: center;
+        }
+
+        .modal-desc {
+            font-size: 16px;
+            color: #4d5656;
+            line-height: 1.45;
+            text-align: center;
+            background: #ffffff;
+            border: 2px solid #f7dc6f;
+            border-radius: 12px;
+            padding: 12px;
+        }
+
+        .door-tile-grid {
+            max-height: 260px;
+            overflow-y: auto;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+            padding-right: 4px;
+        }
+
+        .door-tile-btn {
+            background: #ffffff;
+            border: 2px solid #3498db;
+            border-radius: 10px;
+            padding: 8px 10px;
+            font-family: 'Jua', sans-serif;
+            font-size: 14px;
+            color: #2c3e50;
+            cursor: pointer;
+            text-align: left;
+            transition: transform 0.08s, background 0.12s;
+        }
+
+        .door-tile-btn:hover {
+            background: #ebf5fb;
+            transform: translateY(-1px);
+        }
+
+        .modal-actions {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+        }
+
+        .modal-btn {
+            flex: 1;
+            border: none;
+            border-radius: 12px;
+            padding: 11px 14px;
+            font-family: 'Jua', sans-serif;
+            font-size: 18px;
+            cursor: pointer;
+            color: #fff;
+        }
+
+        .modal-btn.primary {
+            background: #2ecc71;
+            box-shadow: 0 4px 0 #1e8449;
+        }
+
+        .modal-btn.secondary {
+            background: #95a5a6;
+            box-shadow: 0 4px 0 #7f8c8d;
+        }
+
+        .modal-btn:active {
+            transform: translateY(2px);
+            box-shadow: none;
+        }
     </style>
 </head>
 <body>
@@ -557,6 +677,16 @@
         </aside>
     </main>
 
+    <!-- 타일 상호작용 모달 -->
+    <div class="modal-backdrop" id="tile-modal">
+        <div class="modal-card">
+            <div class="modal-title" id="modal-title">알림</div>
+            <div class="modal-desc" id="modal-desc">내용</div>
+            <div class="door-tile-grid" id="door-tile-grid" style="display:none;"></div>
+            <div class="modal-actions" id="modal-actions"></div>
+        </div>
+    </div>
+
     <script>
         const SERVER_URL = sessionStorage.getItem('chaosMarbleServerUrl') || 'http://localhost:3000';
         const roomCode = sessionStorage.getItem('chaosMarbleRoomCode') || 'TEST';
@@ -599,6 +729,7 @@
                     colorPhaser: palette.phaser,
                     money: 300,
                     tileIndex: 0,
+                    jailTurns: 0,
                     augments: idx === 0
                         ? [
                             { tier: 'gold', name: '황금 주사위', desc: '더블이 나올 때마다 보너스 +30만 원을 획득합니다.' },
@@ -615,11 +746,15 @@
 
         let gamePlayers = createInitialGamePlayers(savedPlayers);
         let currentTurnOrder = 1;
-        let isRollingOrMoving = false;
+        let isBusy = false;
         let activeBoardScene = null;
 
         function getCurrentTurnPlayer() {
             return gamePlayers.find((p) => p.order === currentTurnOrder) || gamePlayers[0];
+        }
+
+        function getPlayerById(playerId) {
+            return gamePlayers.find((p) => p.id === playerId) || null;
         }
 
         function updateTurnBanner(extraText = '') {
@@ -629,12 +764,14 @@
 
             if (extraText) {
                 banner.innerText = extraText;
-            } else if (isRollingOrMoving) {
-                banner.innerText = `${turnPlayer.order}순서(${turnPlayer.name}) 시계방향 이동 중...`;
+            } else if (isBusy) {
+                banner.innerText = `${turnPlayer.order}순서(${turnPlayer.name}) 진행 중...`;
+            } else if (turnPlayer.jailTurns > 0) {
+                banner.innerText = `${turnPlayer.order}순서(${turnPlayer.name}) 감옥 휴식 (${turnPlayer.jailTurns}턴 남음)`;
             } else {
                 banner.innerText = `${turnPlayer.order}순서(${turnPlayer.name}) 턴 · 주사위를 굴려주세요`;
             }
-            rollBtn.disabled = isRollingOrMoving;
+            rollBtn.disabled = isBusy;
         }
 
         function renderOpponentSlot(opp) {
@@ -649,6 +786,10 @@
                 `).join('')
                 : `<span class="empty-aug-hint">없음</span>`;
 
+            const jailBadge = opp.jailTurns > 0
+                ? `<span class="jail-pill">감옥 ${opp.jailTurns}턴</span>`
+                : '';
+
             return `
                 <div class="opponent-slot">
                     <article class="opponent-card ${isTurn ? 'active-turn' : ''}" style="border-left: 8px solid ${opp.colorHex};">
@@ -656,6 +797,7 @@
                             <div class="player-identity">
                                 <span class="pawn-badge" style="background:${opp.colorHex};">${opp.order}</span>
                                 <span class="player-name-text">${opp.name}</span>
+                                ${jailBadge}
                             </div>
                             <span class="order-pill">${opp.order}순서</span>
                         </div>
@@ -681,7 +823,7 @@
             myBadge.innerText = me.order;
 
             document.getElementById('my-profile-card').style.borderColor = me.colorHex;
-            document.getElementById('my-name-display').innerText = `${me.name}${me.isHost ? ' (방장)' : ''}`;
+            document.getElementById('my-name-display').innerText = `${me.name}${me.isHost ? ' (방장)' : ''}${me.jailTurns > 0 ? ` [감옥 ${me.jailTurns}턴]` : ''}`;
             document.getElementById('my-order-display').innerText = `${me.order}순서`;
             document.getElementById('my-money-display').innerText = `${me.money.toLocaleString()}만`;
 
@@ -719,6 +861,56 @@
 
         renderSidePanels(gamePlayers);
 
+        // 모달 제어 헬퍼
+        const modalEl = document.getElementById('tile-modal');
+        const modalTitleEl = document.getElementById('modal-title');
+        const modalDescEl = document.getElementById('modal-desc');
+        const modalActionsEl = document.getElementById('modal-actions');
+        const doorTileGridEl = document.getElementById('door-tile-grid');
+
+        function closeTileModal() {
+            modalEl.classList.remove('open');
+            doorTileGridEl.style.display = 'none';
+            doorTileGridEl.innerHTML = '';
+            modalActionsEl.innerHTML = '';
+        }
+
+        function openTileModal({ title, desc, actions = [], doorTiles = null }) {
+            modalTitleEl.innerText = title;
+            modalDescEl.innerText = desc;
+            doorTileGridEl.innerHTML = '';
+            modalActionsEl.innerHTML = '';
+
+            if (Array.isArray(doorTiles)) {
+                doorTileGridEl.style.display = 'grid';
+                doorTiles.forEach((t) => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'door-tile-btn';
+                    const titleText = t.city || t.label || `(${t.x},${t.y})`;
+                    btn.innerText = `${t.index + 1}. ${titleText}`;
+                    btn.addEventListener('click', () => t.onSelect(t));
+                    doorTileGridEl.appendChild(btn);
+                });
+            } else {
+                doorTileGridEl.style.display = 'none';
+            }
+
+            actions.forEach((act) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `modal-btn ${act.variant || 'primary'}`;
+                btn.innerText = act.label;
+                btn.addEventListener('click', () => {
+                    closeTileModal();
+                    if (act.onClick) act.onClick();
+                });
+                modalActionsEl.appendChild(btn);
+            });
+
+            modalEl.classList.add('open');
+        }
+
         const socket = io(SERVER_URL);
         socket.on('connect', () => {
             if (roomCode !== 'TEST') {
@@ -727,7 +919,7 @@
         });
 
         socket.on('gameSessionSynced', ({ players }) => {
-            if (players && players.length > 0 && !isRollingOrMoving) {
+            if (players && players.length > 0 && !isBusy) {
                 gamePlayers = createInitialGamePlayers(players);
                 currentTurnOrder = 1;
                 renderSidePanels(gamePlayers);
@@ -741,10 +933,6 @@
             window.location.href = 'index.html';
         }
 
-        // 9x9 외곽 32칸 좌표 정의
-        // 화면 좌표 매핑(col = 8 - x, row = 8 - y) 기준:
-        // (0,0)=우하단(출발), (8,0)=우상단(감옥), (8,8)=좌상단(카오스룰렛), (0,8)=좌하단(어디로든문)
-        // 따라서 화면 기준 시계방향 순서는 (0,0) -> (8,0) -> (8,8) -> (0,8) -> (0,0) 입니다.
         const CORNERS = {
             START:    { x: 0, y: 0, cornerKey: 'start',    label: '출발',       color: 0x2ecc71, border: 0x1e8449 },
             DOOR:     { x: 0, y: 8, cornerKey: 'door',     label: '어디로든문', color: 0xd6eaf8, border: 0x2980b9 },
@@ -791,13 +979,9 @@
 
         function buildOuterTiles32() {
             const tiles = [];
-            // 1. 우하단(0,0) -> 우상단(8,0) (위로 올라감)
             for (let x = 0; x <= 8; x++) tiles.push({ index: tiles.length, x, y: 0 });
-            // 2. 우상단(8,1) -> 좌상단(8,8) (왼쪽으로 이동)
             for (let y = 1; y <= 8; y++) tiles.push({ index: tiles.length, x: 8, y });
-            // 3. 좌상단(7,8) -> 좌하단(0,8) (아래로 내려감)
             for (let x = 7; x >= 0; x--) tiles.push({ index: tiles.length, x, y: 8 });
-            // 4. 좌하단(0,7) -> 우하단(0,1) (오른쪽으로 이동)
             for (let y = 7; y >= 1; y--) tiles.push({ index: tiles.length, x: 0, y });
 
             return tiles.map((tile) => {
@@ -814,7 +998,7 @@
 
                 const prop = PROPERTY_TILES[key];
                 if (prop) {
-                    return { ...tile, type: 'property', ...prop, owner: null, level: 0 };
+                    return { ...tile, type: 'property', ...prop, ownerId: null, ownerColorPhaser: null };
                 }
 
                 return {
@@ -1027,189 +1211,153 @@
             }).setOrigin(0.5);
         }
 
-        function drawLandmarkGraphic(scene, iconKey, cx, cy, scale = 1) {
+        // 구매 시 플레이어 색깔로 랜드마크를 그리는 함수
+        function drawOwnedLandmarkGraphic(scene, iconKey, cx, cy, ownerColorPhaser, scale = 1) {
             const g = scene.add.graphics();
             const s = (v) => v * scale;
+            const mainCol = ownerColorPhaser || 0xe74c3c;
+            const accentCol = 0xffffff;
+            const outlineCol = 0x2c3e50;
+
+            g.lineStyle(1.6 * scale, outlineCol, 0.85);
 
             switch (iconKey) {
                 case 'eiffel_tower':
-                    g.lineStyle(2.4 * scale, 0x8e44ad, 1);
-                    g.fillStyle(0xd35400, 1);
-                    g.fillTriangle(cx, cy - s(11.5), cx - s(8), cy + s(8.5), cx + s(8), cy + s(8.5));
-                    g.fillStyle(0xfef9e7, 1);
-                    g.fillTriangle(cx, cy - s(3), cx - s(3.2), cy + s(8.5), cx + s(3.2), cy + s(8.5));
-                    g.lineStyle(2 * scale, 0x922b21, 1);
-                    g.lineBetween(cx - s(5.2), cy + s(1), cx + s(5.2), cy + s(1));
-                    g.lineBetween(cx - s(6.8), cy + s(4.8), cx + s(6.8), cy + s(4.8));
+                    g.fillStyle(mainCol, 1);
+                    g.fillTriangle(cx, cy - s(10.5), cx - s(7.2), cy + s(7.5), cx + s(7.2), cy + s(7.5));
+                    g.strokeTriangle(cx, cy - s(10.5), cx - s(7.2), cy + s(7.5), cx + s(7.2), cy + s(7.5));
+                    g.fillStyle(accentCol, 0.9);
+                    g.fillTriangle(cx, cy - s(2.5), cx - s(2.8), cy + s(7.5), cx + s(2.8), cy + s(7.5));
                     break;
 
                 case 'tokyo_tower':
-                    g.fillStyle(0xe74c3c, 1);
-                    g.fillTriangle(cx, cy - s(12), cx - s(8), cy + s(8.5), cx + s(8), cy + s(8.5));
-                    g.fillStyle(0xffffff, 1);
-                    g.fillRect(cx - s(4.8), cy - s(4.2), s(9.6), s(2.4));
-                    g.fillRect(cx - s(6.4), cy + s(2.2), s(12.8), s(2.4));
+                    g.fillStyle(mainCol, 1);
+                    g.fillTriangle(cx, cy - s(11), cx - s(7), cy + s(7.5), cx + s(7), cy + s(7.5));
+                    g.strokeTriangle(cx, cy - s(11), cx - s(7), cy + s(7.5), cx + s(7), cy + s(7.5));
+                    g.fillStyle(accentCol, 1);
+                    g.fillRect(cx - s(4.2), cy - s(3.5), s(8.4), s(2));
                     break;
 
                 case 'liberty':
-                    g.fillStyle(0x16a085, 1);
-                    g.fillRect(cx - s(6), cy + s(3.2), s(12), s(5.3));
-                    g.fillRect(cx - s(3.2), cy - s(5.2), s(6.4), s(8.4));
-                    g.fillCircle(cx, cy - s(7.8), s(3));
-                    g.lineStyle(2 * scale, 0xf39c12, 1);
-                    g.lineBetween(cx + s(3.2), cy - s(4.2), cx + s(6.4), cy - s(10));
-                    g.fillStyle(0xf1c40f, 1);
-                    g.fillCircle(cx + s(6.4), cy - s(11), s(2.2));
+                    g.fillStyle(mainCol, 1);
+                    g.fillRect(cx - s(5), cy + s(2.5), s(10), s(5));
+                    g.fillRect(cx - s(2.8), cy - s(5), s(5.6), s(7.5));
+                    g.fillCircle(cx, cy - s(7.2), s(2.6));
+                    g.lineStyle(1.8 * scale, accentCol, 1);
+                    g.lineBetween(cx + s(2.8), cy - s(4), cx + s(5.6), cy - s(9.5));
                     break;
 
                 case 'big_ben':
-                    g.fillStyle(0xb7950b, 1);
-                    g.fillRect(cx - s(4.3), cy - s(5.2), s(8.6), s(13.7));
-                    g.fillTriangle(cx, cy - s(12), cx - s(5.4), cy - s(5.2), cx + s(5.4), cy - s(5.2));
-                    g.fillStyle(0xffffff, 1);
-                    g.fillCircle(cx, cy - s(2), s(2.4));
+                    g.fillStyle(mainCol, 1);
+                    g.fillRect(cx - s(3.8), cy - s(4.5), s(7.6), s(12));
+                    g.fillTriangle(cx, cy - s(10.5), cx - s(4.8), cy - s(4.5), cx + s(4.8), cy - s(4.5));
+                    g.fillStyle(accentCol, 1);
+                    g.fillCircle(cx, cy - s(1.5), s(2.1));
                     break;
 
                 case 'colosseum':
-                    g.fillStyle(0xd68910, 1);
-                    g.fillRoundedRect(cx - s(9), cy - s(5.2), s(18), s(13.7), s(2.8));
-                    g.fillStyle(0x5d4037, 1);
-                    g.fillRect(cx - s(6), cy - s(1.6), s(2.4), s(4.8));
-                    g.fillRect(cx - s(1.2), cy - s(1.6), s(2.4), s(4.8));
-                    g.fillRect(cx + s(3.6), cy - s(1.6), s(2.4), s(4.8));
+                    g.fillStyle(mainCol, 1);
+                    g.fillRoundedRect(cx - s(8), cy - s(4.5), s(16), s(12), s(2.5));
+                    g.strokeRoundedRect(cx - s(8), cy - s(4.5), s(16), s(12), s(2.5));
+                    g.fillStyle(accentCol, 0.9);
+                    g.fillRect(cx - s(5.2), cy - s(1.5), s(2.2), s(4.2));
+                    g.fillRect(cx + s(3), cy - s(1.5), s(2.2), s(4.2));
                     break;
 
                 case 'pyramid':
-                    g.fillStyle(0xf4d03f, 1);
-                    g.fillTriangle(cx - s(1), cy - s(10), cx - s(10.5), cy + s(8.5), cx + s(3.8), cy + s(8.5));
-                    g.fillStyle(0xd4ac0d, 1);
-                    g.fillTriangle(cx - s(1), cy - s(10), cx + s(3.8), cy + s(8.5), cx + s(10.5), cy + s(8.5));
+                    g.fillStyle(mainCol, 1);
+                    g.fillTriangle(cx, cy - s(9), cx - s(9.5), cy + s(7.5), cx + s(9.5), cy + s(7.5));
+                    g.strokeTriangle(cx, cy - s(9), cx - s(9.5), cy + s(7.5), cx + s(9.5), cy + s(7.5));
                     break;
 
                 case 'burj_spire':
-                    g.fillStyle(0x5dade2, 1);
-                    g.fillTriangle(cx, cy - s(12.5), cx - s(5.4), cy + s(8.5), cx + s(5.4), cy + s(8.5));
-                    g.lineStyle(1.8 * scale, 0x1b4f72, 1);
-                    g.lineBetween(cx, cy - s(12.5), cx, cy + s(8.5));
+                    g.fillStyle(mainCol, 1);
+                    g.fillTriangle(cx, cy - s(11.5), cx - s(4.8), cy + s(7.5), cx + s(4.8), cy + s(7.5));
+                    g.strokeTriangle(cx, cy - s(11.5), cx - s(4.8), cy + s(7.5), cx + s(4.8), cy + s(7.5));
                     break;
 
                 case 'mosque_dome':
-                    g.fillStyle(0x2980b9, 1);
-                    g.fillCircle(cx, cy - s(1.6), s(6.5));
-                    g.fillRect(cx - s(8), cy - s(1.6), s(16), s(10));
-                    g.fillRect(cx - s(10.2), cy - s(8), s(2.4), s(16.5));
-                    g.fillRect(cx + s(7.8), cy - s(8), s(2.4), s(16.5));
+                    g.fillStyle(mainCol, 1);
+                    g.fillCircle(cx, cy - s(1.2), s(5.8));
+                    g.fillRect(cx - s(7), cy - s(1.2), s(14), s(8.7));
                     break;
 
                 case 'opera_house':
-                    g.fillStyle(0xffffff, 1);
-                    g.fillTriangle(cx - s(9), cy + s(7), cx - s(3), cy - s(8.5), cx + s(1), cy + s(7));
-                    g.fillTriangle(cx - s(2.2), cy + s(7), cx + s(4), cy - s(6), cx + s(9), cy + s(7));
-                    g.lineStyle(1.6 * scale, 0x2980b9, 1);
-                    g.strokeTriangle(cx - s(9), cy + s(7), cx - s(3), cy - s(8.5), cx + s(1), cy + s(7));
-                    g.strokeTriangle(cx - s(2.2), cy + s(7), cx + s(4), cy - s(6), cx + s(9), cy + s(7));
+                    g.fillStyle(mainCol, 1);
+                    g.fillTriangle(cx - s(8), cy + s(6.5), cx - s(2.5), cy - s(7.5), cx + s(1.5), cy + s(6.5));
+                    g.fillTriangle(cx - s(1.5), cy + s(6.5), cx + s(4), cy - s(5), cx + s(8.5), cy + s(6.5));
                     break;
 
                 case 'twin_towers':
-                    g.fillStyle(0x5499c7, 1);
-                    g.fillRect(cx - s(7.5), cy - s(8), s(4.8), s(16.5));
-                    g.fillRect(cx + s(2.7), cy - s(8), s(4.8), s(16.5));
-                    g.lineStyle(2 * scale, 0x1f618d, 1);
-                    g.lineBetween(cx - s(2.7), cy - s(0.5), cx + s(2.7), cy - s(0.5));
+                    g.fillStyle(mainCol, 1);
+                    g.fillRect(cx - s(6.8), cy - s(7.2), s(4.4), s(14.7));
+                    g.fillRect(cx + s(2.4), cy - s(7.2), s(4.4), s(14.7));
                     break;
 
                 case 'taipei_101':
-                    g.fillStyle(0x2e86c1, 1);
-                    g.fillRect(cx - s(4.3), cy - s(10.5), s(8.6), s(19));
-                    g.lineStyle(1.6 * scale, 0xa9cce3, 1);
-                    g.lineBetween(cx - s(4.3), cy - s(4), cx + s(4.3), cy - s(4));
-                    g.lineBetween(cx - s(4.3), cy + s(2.2), cx + s(4.3), cy + s(2.2));
+                    g.fillStyle(mainCol, 1);
+                    g.fillRect(cx - s(3.8), cy - s(9.5), s(7.6), s(17));
+                    g.strokeRect(cx - s(3.8), cy - s(9.5), s(7.6), s(17));
                     break;
 
                 case 'marina_bay':
-                    g.fillStyle(0x566573, 1);
-                    g.fillRect(cx - s(7), cy - s(3.2), s(3), s(11.7));
-                    g.fillRect(cx - s(1.5), cy - s(3.2), s(3), s(11.7));
-                    g.fillRect(cx + s(4), cy - s(3.2), s(3), s(11.7));
-                    g.fillStyle(0x27ae60, 1);
-                    g.fillRoundedRect(cx - s(10.2), cy - s(7), s(20.4), s(3.8), s(2));
+                    g.fillStyle(mainCol, 1);
+                    g.fillRect(cx - s(6.2), cy - s(2.5), s(2.8), s(10));
+                    g.fillRect(cx - s(1.4), cy - s(2.5), s(2.8), s(10));
+                    g.fillRect(cx + s(3.4), cy - s(2.5), s(2.8), s(10));
+                    g.fillRoundedRect(cx - s(9), cy - s(6), s(18), s(3.5), s(2));
                     break;
 
                 case 'palace_gate':
-                    g.fillStyle(0xc0392b, 1);
-                    g.fillRect(cx - s(8), cy - s(2.6), s(16), s(11.1));
-                    g.fillStyle(0xf1c40f, 1);
-                    g.fillTriangle(cx, cy - s(10), cx - s(9.6), cy - s(2.6), cx + s(9.6), cy - s(2.6));
-                    g.fillStyle(0x2c3e50, 1);
-                    g.fillRect(cx - s(2.4), cy + s(2.6), s(4.8), s(5.9));
+                    g.fillStyle(mainCol, 1);
+                    g.fillRect(cx - s(7), cy - s(2), s(14), s(9.5));
+                    g.fillTriangle(cx, cy - s(8.5), cx - s(8.5), cy - s(2), cx + s(8.5), cy - s(2));
                     break;
 
                 case 'sagrada':
-                    g.fillStyle(0xd35400, 1);
-                    g.fillTriangle(cx - s(5.8), cy - s(10.5), cx - s(8.5), cy + s(8.5), cx - s(3), cy + s(8.5));
-                    g.fillTriangle(cx + s(5.8), cy - s(10.5), cx + s(3), cy + s(8.5), cx + s(8.5), cy + s(8.5));
-                    g.fillRect(cx - s(2.8), cy - s(4.2), s(5.6), s(12.7));
+                    g.fillStyle(mainCol, 1);
+                    g.fillTriangle(cx - s(5), cy - s(9.2), cx - s(7.5), cy + s(7.5), cx - s(2.5), cy + s(7.5));
+                    g.fillTriangle(cx + s(5), cy - s(9.2), cx + s(2.5), cy + s(7.5), cx + s(7.5), cy + s(7.5));
+                    g.fillRect(cx - s(2.4), cy - s(3.5), s(4.8), s(11));
                     break;
 
                 case 'royal_palace':
-                    g.fillStyle(0xf5cba7, 1);
-                    g.fillRect(cx - s(9), cy - s(3.2), s(18), s(11.7));
-                    g.fillStyle(0xc0392b, 1);
-                    g.fillTriangle(cx, cy - s(10), cx - s(6), cy - s(3.2), cx + s(6), cy - s(3.2));
+                    g.fillStyle(mainCol, 1);
+                    g.fillRect(cx - s(8), cy - s(2.5), s(16), s(10));
+                    g.fillTriangle(cx, cy - s(8.5), cx - s(5.2), cy - s(2.5), cx + s(5.2), cy - s(2.5));
                     break;
 
                 case 'christ_statue':
-                    g.fillStyle(0xecf0f1, 1);
-                    g.fillRect(cx - s(2.4), cy - s(6.5), s(4.8), s(15));
-                    g.lineStyle(2.8 * scale, 0xecf0f1, 1);
-                    g.lineBetween(cx - s(9.2), cy - s(3.8), cx + s(9.2), cy - s(3.8));
-                    g.fillCircle(cx, cy - s(8.6), s(2.4));
+                    g.fillStyle(mainCol, 1);
+                    g.fillRect(cx - s(2.2), cy - s(5.5), s(4.4), s(13));
+                    g.lineStyle(2.6 * scale, mainCol, 1);
+                    g.lineBetween(cx - s(8), cy - s(3.2), cx + s(8), cy - s(3.2));
+                    g.fillCircle(cx, cy - s(7.5), s(2.2));
                     break;
 
                 case 'aztec_step':
-                    g.fillStyle(0x27ae60, 1);
-                    g.fillRect(cx - s(9.8), cy + s(4.2), s(19.6), s(4.3));
-                    g.fillRect(cx - s(7.6), cy, s(15.2), s(4.2));
-                    g.fillRect(cx - s(5.2), cy - s(4.2), s(10.4), s(4.2));
-                    g.fillRect(cx - s(2.6), cy - s(8), s(5.2), s(3.8));
+                    g.fillStyle(mainCol, 1);
+                    g.fillRect(cx - s(8.8), cy + s(3.8), s(17.6), s(3.7));
+                    g.fillRect(cx - s(6.6), cy + s(0.2), s(13.2), s(3.6));
+                    g.fillRect(cx - s(4.4), cy - s(3.4), s(8.8), s(3.6));
+                    g.fillRect(cx - s(2.2), cy - s(6.8), s(4.4), s(3.4));
                     break;
 
                 case 'wat_arun':
-                    g.fillStyle(0xf8c471, 1);
-                    g.fillTriangle(cx, cy - s(12), cx - s(7.5), cy + s(8.5), cx + s(7.5), cy + s(8.5));
-                    g.fillStyle(0xe67e22, 1);
-                    g.fillCircle(cx, cy - s(1.6), s(2.8));
-                    break;
-
                 case 'halong_rock':
-                    g.fillStyle(0x1e8449, 1);
-                    g.fillTriangle(cx - s(6), cy - s(9), cx - s(9.6), cy + s(8.5), cx - s(1.2), cy + s(8.5));
-                    g.fillTriangle(cx + s(5), cy - s(6.5), cx + s(1.2), cy + s(8.5), cx + s(9.6), cy + s(8.5));
-                    break;
-
                 case 'fort_arch':
-                    g.fillStyle(0xca6f1e, 1);
-                    g.fillRect(cx - s(8.6), cy - s(5.2), s(17.2), s(13.7));
-                    g.fillStyle(0xfdebd0, 1);
-                    g.fillCircle(cx, cy + s(2.8), s(3.8));
-                    g.fillRect(cx - s(3.8), cy + s(2.8), s(7.6), s(5.7));
-                    break;
-
                 case 'monas_tower':
-                    g.fillStyle(0xbdc3c7, 1);
-                    g.fillRect(cx - s(2.8), cy - s(7), s(5.6), s(15.5));
-                    g.fillStyle(0xf1c40f, 1);
-                    g.fillCircle(cx, cy - s(9.6), s(2.8));
-                    break;
-
                 case 'peak_tower':
                 default:
-                    g.fillStyle(0x8e44ad, 1);
-                    g.fillTriangle(cx, cy - s(11.5), cx - s(8), cy + s(8.5), cx + s(8), cy + s(8.5));
-                    g.fillStyle(0xf5eef8, 1);
-                    g.fillCircle(cx, cy - s(1), s(2.8));
+                    g.fillStyle(mainCol, 1);
+                    g.fillTriangle(cx, cy - s(10), cx - s(7), cy + s(7.5), cx + s(7), cy + s(7.5));
+                    g.strokeTriangle(cx, cy - s(10), cx - s(7), cy + s(7.5), cx + s(7), cy + s(7.5));
+                    g.fillStyle(accentCol, 0.9);
+                    g.fillCircle(cx, cy - s(0.5), s(2.3));
                     break;
             }
+
+            return g;
         }
 
         class ChaosBoardScene extends Phaser.Scene {
@@ -1220,6 +1368,7 @@
                 this.padding = 12;
                 this.pawnContainers = new Map();
                 this.pawnLayer = null;
+                this.landmarkLayer = null;
             }
 
             toPixel(x, y) {
@@ -1258,6 +1407,23 @@
                     x: basePos.centerX + offset.dx,
                     y: basePos.centerY + offset.dy
                 };
+            }
+
+            // 구매된 땅에 구매자 색깔 랜드마크 렌더링
+            rebuildOwnedLandmarks() {
+                if (!this.landmarkLayer) return;
+                this.landmarkLayer.removeAll(true);
+
+                const iconScale = Math.max(0.95, this.cellSize / 64);
+                this.tiles32.forEach((tile) => {
+                    if (tile.type !== 'property' || !tile.ownerId || !tile.ownerColorPhaser) return;
+                    const pos = this.toPixel(tile.x, tile.y);
+                    const lx = pos.centerX;
+                    const ly = pos.top + this.cellSize * 0.23;
+
+                    const g = drawOwnedLandmarkGraphic(this, tile.icon, lx, ly, tile.ownerColorPhaser, iconScale);
+                    this.landmarkLayer.add(g);
+                });
             }
 
             createPawnVisual(player) {
@@ -1323,6 +1489,7 @@
                 });
             }
 
+            // 시계방향으로 한 칸씩 점프 이동 (출발 0번 지나거나 멈출 때 월급 50만원)
             movePlayerClockwise(player, steps, onComplete) {
                 const container = this.pawnContainers.get(player.id);
                 if (!container || steps <= 0) {
@@ -1331,11 +1498,12 @@
                 }
 
                 let remaining = steps;
+                let salaryReceived = 0;
 
                 const stepOnce = () => {
                     if (remaining <= 0) {
                         this.refreshAllPawnPositions();
-                        if (onComplete) onComplete();
+                        if (onComplete) onComplete({ salaryReceived });
                         return;
                     }
 
@@ -1343,7 +1511,8 @@
                     const nextIndex = (prevIndex + 1) % this.tiles32.length;
 
                     if (nextIndex === 0) {
-                        player.money += 100;
+                        player.money += 50;
+                        salaryReceived += 50;
                         renderSidePanels(gamePlayers);
                     }
 
@@ -1385,6 +1554,50 @@
                 stepOnce();
             }
 
+            // 어디로든 문: 원하는 칸으로 즉시 이동
+            teleportPlayerToTile(player, targetIndex, onComplete) {
+                const container = this.pawnContainers.get(player.id);
+                const safeIndex = ((targetIndex % this.tiles32.length) + this.tiles32.length) % this.tiles32.length;
+
+                if (safeIndex < (player.tileIndex || 0)) {
+                    player.money += 50;
+                    renderSidePanels(gamePlayers);
+                }
+
+                player.tileIndex = safeIndex;
+                const pos = this.getPawnWorldPosition(player);
+
+                if (!container) {
+                    if (onComplete) onComplete();
+                    return;
+                }
+
+                this.tweens.add({
+                    targets: container,
+                    x: pos.x,
+                    y: pos.y - 18,
+                    scaleX: 1.22,
+                    scaleY: 1.22,
+                    duration: 180,
+                    ease: 'Quad.easeOut',
+                    onComplete: () => {
+                        this.tweens.add({
+                            targets: container,
+                            x: pos.x,
+                            y: pos.y,
+                            scaleX: 1,
+                            scaleY: 1,
+                            duration: 180,
+                            ease: 'Bounce.easeOut',
+                            onComplete: () => {
+                                this.refreshAllPawnPositions();
+                                if (onComplete) onComplete();
+                            }
+                        });
+                    }
+                });
+            }
+
             create() {
                 activeBoardScene = this;
                 const size = this.scale.width;
@@ -1419,7 +1632,6 @@
                     color: '#566573'
                 }).setOrigin(0.5);
 
-                const iconScale = Math.max(1.0, this.cellSize / 62);
                 this.tiles32 = buildOuterTiles32();
 
                 this.tiles32.forEach((tile) => {
@@ -1467,15 +1679,14 @@
                             }).setOrigin(0.5);
                         }
                     } else if (isProperty) {
-                        drawLandmarkGraphic(this, tile.icon, pos.centerX, pos.top + this.cellSize * 0.24, iconScale);
-
-                        this.add.text(pos.centerX, pos.top + this.cellSize * 0.48, tile.landmark, {
+                        // 초기 상태에서는 빈 칸에 랜드마크를 그리지 않고 구매 시 구매자 색깔로 생성
+                        this.add.text(pos.centerX, pos.top + this.cellSize * 0.50, tile.landmark, {
                             fontFamily: 'Jua',
                             fontSize: '9.5px',
                             color: '#34495e'
                         }).setOrigin(0.5);
 
-                        this.add.text(pos.centerX, pos.top + this.cellSize * 0.69, tile.city, {
+                        this.add.text(pos.centerX, pos.top + this.cellSize * 0.70, tile.city, {
                             fontFamily: 'Jua',
                             fontSize: '14.5px',
                             color: '#1f2d3d'
@@ -1489,10 +1700,185 @@
                     }
                 });
 
+                this.landmarkLayer = this.add.layer();
+                this.landmarkLayer.setDepth(20);
+                this.rebuildOwnedLandmarks();
+
                 this.pawnLayer = this.add.layer();
                 this.pawnLayer.setDepth(30);
                 this.rebuildPawns();
             }
+        }
+
+        function advanceTurnToNext(statusMsg = '') {
+            const currentPlayer = getCurrentTurnPlayer();
+            const currentIdx = gamePlayers.findIndex((p) => p.id === currentPlayer.id);
+            const nextPlayer = gamePlayers[(currentIdx + 1) % gamePlayers.length];
+            currentTurnOrder = nextPlayer.order;
+
+            isBusy = false;
+            renderSidePanels(gamePlayers);
+            updateTurnBanner(statusMsg || `다음 ${nextPlayer.order}순서(${nextPlayer.name}) 턴`);
+        }
+
+        // 도착 타일 상호작용 처리
+        function handleTileLanding(player, tile, moveMeta = {}) {
+            const salaryText = moveMeta.salaryReceived > 0
+                ? ` (출발 통과 월급 +${moveMeta.salaryReceived}만 원 포함)`
+                : '';
+
+            if (tile.type === 'corner') {
+                if (tile.cornerKey === 'start') {
+                    openTileModal({
+                        title: '출발 칸 도착',
+                        desc: `${player.name}님이 출발 칸에 도착했습니다.${salaryText}`,
+                        actions: [{
+                            label: '턴 넘기기',
+                            variant: 'primary',
+                            onClick: () => advanceTurnToNext(`${player.name} 출발 도착 · 다음 턴으로 이동`)
+                        }]
+                    });
+                    return;
+                }
+
+                if (tile.cornerKey === 'jail') {
+                    player.jailTurns = 2;
+                    renderSidePanels(gamePlayers);
+                    openTileModal({
+                        title: '🔒 감옥 수감!',
+                        desc: `${player.name}님이 감옥에 도착해 2턴 동안 휴식합니다.${salaryText}`,
+                        actions: [{
+                            label: '확인',
+                            variant: 'primary',
+                            onClick: () => advanceTurnToNext(`${player.name} 감옥 수감 (2턴 휴식)`)
+                        }]
+                    });
+                    return;
+                }
+
+                if (tile.cornerKey === 'door') {
+                    openTileModal({
+                        title: '🚪 어디로든 문',
+                        desc: `${player.name}님, 이동할 목적지 칸을 선택하세요.${salaryText}`,
+                        doorTiles: activeBoardScene.tiles32.map((t) => ({
+                            ...t,
+                            onSelect: (chosenTile) => {
+                                closeTileModal();
+                                activeBoardScene.teleportPlayerToTile(player, chosenTile.index, () => {
+                                    handleTileLanding(player, chosenTile, { salaryReceived: 0 });
+                                });
+                            }
+                        })),
+                        actions: [{
+                            label: '이동 취소(현재 위치 유지)',
+                            variant: 'secondary',
+                            onClick: () => advanceTurnToNext(`${player.name} 어디로든 문 취소`)
+                        }]
+                    });
+                    return;
+                }
+
+                if (tile.cornerKey === 'roulette') {
+                    // 카오스 룰렛은 추후 완성 예정
+                    openTileModal({
+                        title: '🎰 카오스 룰렛',
+                        desc: `${player.name}님이 카오스 룰렛에 도착했습니다. (룰렛 효과는 추후 완성 예정)${salaryText}`,
+                        actions: [{
+                            label: '확인',
+                            variant: 'primary',
+                            onClick: () => advanceTurnToNext(`${player.name} 카오스 룰렛 통과`)
+                        }]
+                    });
+                    return;
+                }
+            }
+
+            if (tile.type === 'augment') {
+                // 실버/골드/프리즘 증강 선택은 추후 완성 예정
+                openTileModal({
+                    title: `✨ ${AUGMENT_TIER_LABEL[tile.tier]} 증강 칸`,
+                    desc: `${player.name}님이 [${AUGMENT_TIER_LABEL[tile.tier]} 증강] 칸에 도착했습니다. (증강 선택 UI는 추후 완성 예정)${salaryText}`,
+                    actions: [{
+                        label: '확인',
+                        variant: 'primary',
+                        onClick: () => advanceTurnToNext(`${player.name} ${AUGMENT_TIER_LABEL[tile.tier]} 증강 칸 도착`)
+                    }]
+                });
+                return;
+            }
+
+            if (tile.type === 'property') {
+                if (!tile.ownerId) {
+                    const canAfford = player.money >= tile.price;
+                    const actions = [];
+
+                    if (canAfford) {
+                        actions.push({
+                            label: `구매 (${tile.price}만)`,
+                            variant: 'primary',
+                            onClick: () => {
+                                player.money -= tile.price;
+                                tile.ownerId = player.id;
+                                tile.ownerColorPhaser = player.colorPhaser;
+                                activeBoardScene.rebuildOwnedLandmarks();
+                                renderSidePanels(gamePlayers);
+                                advanceTurnToNext(`${player.name}님이 [${tile.city}] 구매 완료!`);
+                            }
+                        });
+                    }
+
+                    actions.push({
+                        label: canAfford ? '패스' : '자금 부족 (패스)',
+                        variant: 'secondary',
+                        onClick: () => advanceTurnToNext(`${player.name}님이 [${tile.city}] 구매 패스`)
+                    });
+
+                    openTileModal({
+                        title: `🏙️ ${tile.city} (${tile.landmark})`,
+                        desc: `주인이 없는 땅입니다.\n구매 가격: ${tile.price}만 원 / 보유 자금: ${player.money}만 원${salaryText}`,
+                        actions
+                    });
+                    return;
+                }
+
+                if (tile.ownerId === player.id) {
+                    openTileModal({
+                        title: `🏠 내 땅: ${tile.city}`,
+                        desc: `이미 ${player.name}님이 소유한 땅입니다.${salaryText}`,
+                        actions: [{
+                            label: '확인',
+                            variant: 'primary',
+                            onClick: () => advanceTurnToNext(`${player.name}님 내 땅 [${tile.city}] 도착`)
+                        }]
+                    });
+                    return;
+                }
+
+                // 다른 플레이어가 구매한 땅 -> 통행료 지불
+                const owner = getPlayerById(tile.ownerId);
+                const toll = Math.max(10, Math.round(tile.price * 0.6));
+                const actualPaid = Math.min(player.money, toll);
+
+                player.money -= actualPaid;
+                if (owner) {
+                    owner.money += actualPaid;
+                }
+                renderSidePanels(gamePlayers);
+
+                const ownerName = owner ? owner.name : '다른 플레이어';
+                openTileModal({
+                    title: `💸 통행료 지불 (${tile.city})`,
+                    desc: `${ownerName}님 소유의 [${tile.city}]에 도착했습니다.\n통행료 ${actualPaid}만 원을 지불했습니다.${salaryText}`,
+                    actions: [{
+                        label: '확인',
+                        variant: 'primary',
+                        onClick: () => advanceTurnToNext(`${player.name} → ${ownerName} 통행료 ${actualPaid}만 지불`)
+                    }]
+                });
+                return;
+            }
+
+            advanceTurnToNext(`${player.name} → [${tile.label || '일반 칸'}] 도착`);
         }
 
         const rollDiceBtn = document.getElementById('btn-roll-dice');
@@ -1501,9 +1887,28 @@
         const diceSumLabel = document.getElementById('dice-sum-label');
 
         rollDiceBtn.addEventListener('click', () => {
-            if (isRollingOrMoving || !activeBoardScene) return;
+            if (isBusy || !activeBoardScene) return;
 
-            isRollingOrMoving = true;
+            const activePlayer = getCurrentTurnPlayer();
+
+            // 감옥 2턴 휴식 처리
+            if (activePlayer.jailTurns > 0) {
+                isBusy = true;
+                activePlayer.jailTurns -= 1;
+                renderSidePanels(gamePlayers);
+                openTileModal({
+                    title: '🔒 감옥 휴식 중',
+                    desc: `${activePlayer.name}님은 감옥에서 휴식합니다. (남은 휴식: ${activePlayer.jailTurns}턴)`,
+                    actions: [{
+                        label: '다음 턴으로',
+                        variant: 'primary',
+                        onClick: () => advanceTurnToNext(`${activePlayer.name} 감옥 휴식 완료`)
+                    }]
+                });
+                return;
+            }
+
+            isBusy = true;
             updateTurnBanner();
 
             die1El.classList.add('rolling');
@@ -1529,20 +1934,11 @@
                     die2El.classList.remove('rolling');
                     diceSumLabel.innerText = `${d1} + ${d2} = ${totalSteps}칸`;
 
-                    const activePlayer = getCurrentTurnPlayer();
                     updateTurnBanner(`${activePlayer.order}순서(${activePlayer.name}) · ${totalSteps}칸 시계방향 이동!`);
 
-                    activeBoardScene.movePlayerClockwise(activePlayer, totalSteps, () => {
+                    activeBoardScene.movePlayerClockwise(activePlayer, totalSteps, (moveMeta) => {
                         const landedTile = activeBoardScene.tiles32[activePlayer.tileIndex];
-                        const tileName = landedTile.city || landedTile.label || `(${landedTile.x},${landedTile.y})`;
-
-                        const currentIdx = gamePlayers.findIndex((p) => p.id === activePlayer.id);
-                        const nextPlayer = gamePlayers[(currentIdx + 1) % gamePlayers.length];
-                        currentTurnOrder = nextPlayer.order;
-
-                        isRollingOrMoving = false;
-                        renderSidePanels(gamePlayers);
-                        updateTurnBanner(`${activePlayer.name} → [${tileName}] 도착 · 다음 ${nextPlayer.order}순서(${nextPlayer.name}) 턴`);
+                        handleTileLanding(activePlayer, landedTile, moveMeta);
                     });
                 }
             }, 65);
