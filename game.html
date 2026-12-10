@@ -515,7 +515,6 @@
             line-height: 1.35;
         }
 
-        /* 타일 상호작용 모달 */
         .modal-backdrop {
             position: fixed;
             inset: 0;
@@ -559,6 +558,7 @@
             border: 2px solid #f7dc6f;
             border-radius: 12px;
             padding: 12px;
+            white-space: pre-line;
         }
 
         .door-tile-grid {
@@ -651,7 +651,7 @@
                 </div>
                 <div class="my-money-box">
                     <span class="money-label">보유 자금</span>
-                    <span class="my-money-value" id="my-money-display">300만</span>
+                    <span class="my-money-value" id="my-money-display">500만</span>
                 </div>
             </section>
 
@@ -677,7 +677,6 @@
         </aside>
     </main>
 
-    <!-- 타일 상호작용 모달 -->
     <div class="modal-backdrop" id="tile-modal">
         <div class="modal-card">
             <div class="modal-title" id="modal-title">알림</div>
@@ -692,6 +691,9 @@
         const roomCode = sessionStorage.getItem('chaosMarbleRoomCode') || 'TEST';
         const myNickname = sessionStorage.getItem('chaosMarbleNickname') || '플레이어';
         const savedPlayers = JSON.parse(sessionStorage.getItem('chaosMarblePlayers') || '[]');
+
+        const STARTING_MONEY = 500;
+        const LAP_SALARY = 100;
 
         const PLAYER_COLORS = [
             { hex: '#e74c3c', phaser: 0xe74c3c, name: '빨강' },
@@ -727,7 +729,7 @@
                     order: idx + 1,
                     colorHex: palette.hex,
                     colorPhaser: palette.phaser,
-                    money: 300,
+                    money: STARTING_MONEY,
                     tileIndex: 0,
                     jailTurns: 0,
                     augments: idx === 0
@@ -861,7 +863,6 @@
 
         renderSidePanels(gamePlayers);
 
-        // 모달 제어 헬퍼
         const modalEl = document.getElementById('tile-modal');
         const modalTitleEl = document.getElementById('modal-title');
         const modalDescEl = document.getElementById('modal-desc');
@@ -1211,149 +1212,213 @@
             }).setOrigin(0.5);
         }
 
-        // 구매 시 플레이어 색깔로 랜드마크를 그리는 함수
+        // 구매 시 도시 실루엣을 정확히 유지하면서 구매자 색깔(ownerColorPhaser)을 입히는 함수
         function drawOwnedLandmarkGraphic(scene, iconKey, cx, cy, ownerColorPhaser, scale = 1) {
             const g = scene.add.graphics();
             const s = (v) => v * scale;
-            const mainCol = ownerColorPhaser || 0xe74c3c;
-            const accentCol = 0xffffff;
-            const outlineCol = 0x2c3e50;
-
-            g.lineStyle(1.6 * scale, outlineCol, 0.85);
+            const c = ownerColorPhaser;
+            const dark = 0x2c3e50;
+            const white = 0xffffff;
 
             switch (iconKey) {
+                // 파리 - 에펠탑 (삼각 아치형 철탑)
                 case 'eiffel_tower':
-                    g.fillStyle(mainCol, 1);
+                    g.fillStyle(c, 1);
                     g.fillTriangle(cx, cy - s(10.5), cx - s(7.2), cy + s(7.5), cx + s(7.2), cy + s(7.5));
-                    g.strokeTriangle(cx, cy - s(10.5), cx - s(7.2), cy + s(7.5), cx + s(7.2), cy + s(7.5));
-                    g.fillStyle(accentCol, 0.9);
+                    g.fillStyle(0xe8f8f5, 1);
                     g.fillTriangle(cx, cy - s(2.5), cx - s(2.8), cy + s(7.5), cx + s(2.8), cy + s(7.5));
+                    g.lineStyle(1.6 * scale, white, 0.9);
+                    g.lineBetween(cx - s(4.8), cy + s(1), cx + s(4.8), cy + s(1));
+                    g.lineBetween(cx - s(6.2), cy + s(4.5), cx + s(6.2), cy + s(4.5));
                     break;
 
+                // 도쿄 - 도쿄타워 (붉은/색상 철탑 + 흰 가로 띠)
                 case 'tokyo_tower':
-                    g.fillStyle(mainCol, 1);
-                    g.fillTriangle(cx, cy - s(11), cx - s(7), cy + s(7.5), cx + s(7), cy + s(7.5));
-                    g.strokeTriangle(cx, cy - s(11), cx - s(7), cy + s(7.5), cx + s(7), cy + s(7.5));
-                    g.fillStyle(accentCol, 1);
-                    g.fillRect(cx - s(4.2), cy - s(3.5), s(8.4), s(2));
+                    g.fillStyle(c, 1);
+                    g.fillTriangle(cx, cy - s(11), cx - s(6.8), cy + s(7.5), cx + s(6.8), cy + s(7.5));
+                    g.fillStyle(white, 1);
+                    g.fillRect(cx - s(4.2), cy - s(3.8), s(8.4), s(2.1));
+                    g.fillRect(cx - s(5.6), cy + s(2.2), s(11.2), s(2.1));
                     break;
 
+                // 뉴욕 - 자유의여신상 (좌대 + 몸통 + 횃불 팔)
                 case 'liberty':
-                    g.fillStyle(mainCol, 1);
-                    g.fillRect(cx - s(5), cy + s(2.5), s(10), s(5));
-                    g.fillRect(cx - s(2.8), cy - s(5), s(5.6), s(7.5));
-                    g.fillCircle(cx, cy - s(7.2), s(2.6));
-                    g.lineStyle(1.8 * scale, accentCol, 1);
-                    g.lineBetween(cx + s(2.8), cy - s(4), cx + s(5.6), cy - s(9.5));
+                    g.fillStyle(dark, 0.8);
+                    g.fillRect(cx - s(5.2), cy + s(3), s(10.4), s(4.5));
+                    g.fillStyle(c, 1);
+                    g.fillRect(cx - s(2.8), cy - s(4.5), s(5.6), s(7.5));
+                    g.fillCircle(cx, cy - s(6.8), s(2.6));
+                    g.lineStyle(2 * scale, c, 1);
+                    g.lineBetween(cx + s(2.8), cy - s(3.5), cx + s(5.5), cy - s(9));
+                    g.fillStyle(white, 1);
+                    g.fillCircle(cx + s(5.5), cy - s(9.8), s(1.8));
                     break;
 
+                // 런던 - 빅벤 (시계탑 + 첨탑 지붕 + 시계판)
                 case 'big_ben':
-                    g.fillStyle(mainCol, 1);
-                    g.fillRect(cx - s(3.8), cy - s(4.5), s(7.6), s(12));
-                    g.fillTriangle(cx, cy - s(10.5), cx - s(4.8), cy - s(4.5), cx + s(4.8), cy - s(4.5));
-                    g.fillStyle(accentCol, 1);
-                    g.fillCircle(cx, cy - s(1.5), s(2.1));
+                    g.fillStyle(c, 1);
+                    g.fillRect(cx - s(3.8), cy - s(4.2), s(7.6), s(11.7));
+                    g.fillTriangle(cx, cy - s(10.8), cx - s(4.8), cy - s(4.2), cx + s(4.8), cy - s(4.2));
+                    g.fillStyle(white, 1);
+                    g.fillCircle(cx, cy - s(1.2), s(2.2));
+                    g.lineStyle(1.2 * scale, dark, 1);
+                    g.strokeCircle(cx, cy - s(1.2), s(2.2));
                     break;
 
+                // 로마 - 콜로세움 (타원형 외벽 + 아치 창문)
                 case 'colosseum':
-                    g.fillStyle(mainCol, 1);
-                    g.fillRoundedRect(cx - s(8), cy - s(4.5), s(16), s(12), s(2.5));
-                    g.strokeRoundedRect(cx - s(8), cy - s(4.5), s(16), s(12), s(2.5));
-                    g.fillStyle(accentCol, 0.9);
-                    g.fillRect(cx - s(5.2), cy - s(1.5), s(2.2), s(4.2));
-                    g.fillRect(cx + s(3), cy - s(1.5), s(2.2), s(4.2));
+                    g.fillStyle(c, 1);
+                    g.fillRoundedRect(cx - s(8.4), cy - s(4.8), s(16.8), s(12.3), s(3));
+                    g.fillStyle(white, 0.85);
+                    g.fillRect(cx - s(5.6), cy - s(1.4), s(2.2), s(4.4));
+                    g.fillRect(cx - s(1.1), cy - s(1.4), s(2.2), s(4.4));
+                    g.fillRect(cx + s(3.4), cy - s(1.4), s(2.2), s(4.4));
                     break;
 
+                // 카이로 - 피라미드 (전면/측면 삼각 피라미드)
                 case 'pyramid':
-                    g.fillStyle(mainCol, 1);
-                    g.fillTriangle(cx, cy - s(9), cx - s(9.5), cy + s(7.5), cx + s(9.5), cy + s(7.5));
-                    g.strokeTriangle(cx, cy - s(9), cx - s(9.5), cy + s(7.5), cx + s(9.5), cy + s(7.5));
+                    g.fillStyle(c, 1);
+                    g.fillTriangle(cx - s(1), cy - s(9.2), cx - s(9.5), cy + s(7.5), cx + s(3.5), cy + s(7.5));
+                    g.fillStyle(dark, 0.35);
+                    g.fillTriangle(cx - s(1), cy - s(9.2), cx + s(3.5), cy + s(7.5), cx + s(9.5), cy + s(7.5));
                     break;
 
+                // 두바이 - 부르즈할리파 (초고층 스파이어)
                 case 'burj_spire':
-                    g.fillStyle(mainCol, 1);
+                    g.fillStyle(c, 1);
                     g.fillTriangle(cx, cy - s(11.5), cx - s(4.8), cy + s(7.5), cx + s(4.8), cy + s(7.5));
-                    g.strokeTriangle(cx, cy - s(11.5), cx - s(4.8), cy + s(7.5), cx + s(4.8), cy + s(7.5));
+                    g.lineStyle(1.6 * scale, white, 0.85);
+                    g.lineBetween(cx, cy - s(11.5), cx, cy + s(7.5));
                     break;
 
+                // 이스탄불 - 블루모스크 (중앙 돔 + 양쪽 첨탑)
                 case 'mosque_dome':
-                    g.fillStyle(mainCol, 1);
-                    g.fillCircle(cx, cy - s(1.2), s(5.8));
-                    g.fillRect(cx - s(7), cy - s(1.2), s(14), s(8.7));
+                    g.fillStyle(c, 1);
+                    g.fillCircle(cx, cy - s(1.4), s(5.8));
+                    g.fillRect(cx - s(7.2), cy - s(1.4), s(14.4), s(8.9));
+                    g.fillRect(cx - s(9.2), cy - s(7.5), s(2.2), s(15));
+                    g.fillRect(cx + s(7.0), cy - s(7.5), s(2.2), s(15));
                     break;
 
+                // 시드니 - 오페라하우스 (연속 돛 모양 쉘)
                 case 'opera_house':
-                    g.fillStyle(mainCol, 1);
-                    g.fillTriangle(cx - s(8), cy + s(6.5), cx - s(2.5), cy - s(7.5), cx + s(1.5), cy + s(6.5));
-                    g.fillTriangle(cx - s(1.5), cy + s(6.5), cx + s(4), cy - s(5), cx + s(8.5), cy + s(6.5));
+                    g.fillStyle(c, 1);
+                    g.fillTriangle(cx - s(8.2), cy + s(6.5), cx - s(2.6), cy - s(7.5), cx + s(1.4), cy + s(6.5));
+                    g.fillTriangle(cx - s(1.8), cy + s(6.5), cx + s(3.8), cy - s(5.2), cx + s(8.4), cy + s(6.5));
+                    g.lineStyle(1.4 * scale, white, 0.9);
+                    g.strokeTriangle(cx - s(8.2), cy + s(6.5), cx - s(2.6), cy - s(7.5), cx + s(1.4), cy + s(6.5));
                     break;
 
+                // 쿠알라룸푸르 - 페트로나스 트윈타워 (두 개 고층 빌딩 + 스카이브리지)
                 case 'twin_towers':
-                    g.fillStyle(mainCol, 1);
-                    g.fillRect(cx - s(6.8), cy - s(7.2), s(4.4), s(14.7));
-                    g.fillRect(cx + s(2.4), cy - s(7.2), s(4.4), s(14.7));
+                    g.fillStyle(c, 1);
+                    g.fillRect(cx - s(6.8), cy - s(7.5), s(4.4), s(15));
+                    g.fillRect(cx + s(2.4), cy - s(7.5), s(4.4), s(15));
+                    g.lineStyle(2 * scale, white, 0.95);
+                    g.lineBetween(cx - s(2.4), cy - s(0.5), cx + s(2.4), cy - s(0.5));
                     break;
 
+                // 타이베이 - 타이베이101 (수직 고층 타워 + 마디)
                 case 'taipei_101':
-                    g.fillStyle(mainCol, 1);
-                    g.fillRect(cx - s(3.8), cy - s(9.5), s(7.6), s(17));
-                    g.strokeRect(cx - s(3.8), cy - s(9.5), s(7.6), s(17));
+                    g.fillStyle(c, 1);
+                    g.fillRect(cx - s(4.0), cy - s(9.8), s(8.0), s(17.3));
+                    g.lineStyle(1.6 * scale, white, 0.9);
+                    g.lineBetween(cx - s(4.0), cy - s(3.5), cx + s(4.0), cy - s(3.5));
+                    g.lineBetween(cx - s(4.0), cy + s(2.2), cx + s(4.0), cy + s(2.2));
                     break;
 
+                // 싱가포르 - 마리나베이 샌즈 (세 기둥 + 상단 스카이파크)
                 case 'marina_bay':
-                    g.fillStyle(mainCol, 1);
-                    g.fillRect(cx - s(6.2), cy - s(2.5), s(2.8), s(10));
-                    g.fillRect(cx - s(1.4), cy - s(2.5), s(2.8), s(10));
-                    g.fillRect(cx + s(3.4), cy - s(2.5), s(2.8), s(10));
-                    g.fillRoundedRect(cx - s(9), cy - s(6), s(18), s(3.5), s(2));
+                    g.fillStyle(c, 1);
+                    g.fillRect(cx - s(6.4), cy - s(2.8), s(2.8), s(10.3));
+                    g.fillRect(cx - s(1.4), cy - s(2.8), s(2.8), s(10.3));
+                    g.fillRect(cx + s(3.6), cy - s(2.8), s(2.8), s(10.3));
+                    g.fillRoundedRect(cx - s(9.2), cy - s(6.4), s(18.4), s(3.6), s(2));
                     break;
 
+                // 베이징 - 자금성 (전통 성문 몸체 + 지붕)
                 case 'palace_gate':
-                    g.fillStyle(mainCol, 1);
-                    g.fillRect(cx - s(7), cy - s(2), s(14), s(9.5));
-                    g.fillTriangle(cx, cy - s(8.5), cx - s(8.5), cy - s(2), cx + s(8.5), cy - s(2));
+                    g.fillStyle(c, 1);
+                    g.fillRect(cx - s(7.2), cy - s(2.2), s(14.4), s(9.7));
+                    g.fillTriangle(cx, cy - s(9.2), cx - s(8.8), cy - s(2.2), cx + s(8.8), cy - s(2.2));
+                    g.fillStyle(dark, 0.75);
+                    g.fillRect(cx - s(2.2), cy + s(2.2), s(4.4), s(5.3));
                     break;
 
+                // 바르셀로나 - 사그라다 파밀리아 (쌍첨탑 + 중앙 성당)
                 case 'sagrada':
-                    g.fillStyle(mainCol, 1);
-                    g.fillTriangle(cx - s(5), cy - s(9.2), cx - s(7.5), cy + s(7.5), cx - s(2.5), cy + s(7.5));
-                    g.fillTriangle(cx + s(5), cy - s(9.2), cx + s(2.5), cy + s(7.5), cx + s(7.5), cy + s(7.5));
-                    g.fillRect(cx - s(2.4), cy - s(3.5), s(4.8), s(11));
+                    g.fillStyle(c, 1);
+                    g.fillTriangle(cx - s(5.2), cy - s(9.5), cx - s(7.8), cy + s(7.5), cx - s(2.6), cy + s(7.5));
+                    g.fillTriangle(cx + s(5.2), cy - s(9.5), cx + s(2.6), cy + s(7.5), cx + s(7.8), cy + s(7.5));
+                    g.fillRect(cx - s(2.5), cy - s(3.8), s(5.0), s(11.3));
                     break;
 
+                // 마드리드 - 왕궁 (고전 궁전 외벽 + 중앙 박공)
                 case 'royal_palace':
-                    g.fillStyle(mainCol, 1);
-                    g.fillRect(cx - s(8), cy - s(2.5), s(16), s(10));
-                    g.fillTriangle(cx, cy - s(8.5), cx - s(5.2), cy - s(2.5), cx + s(5.2), cy - s(2.5));
+                    g.fillStyle(c, 1);
+                    g.fillRect(cx - s(8.2), cy - s(2.8), s(16.4), s(10.3));
+                    g.fillTriangle(cx, cy - s(9.2), cx - s(5.6), cy - s(2.8), cx + s(5.6), cy - s(2.8));
+                    g.fillStyle(white, 0.85);
+                    g.fillRect(cx - s(5.5), cy + s(0.5), s(2.2), s(3.5));
+                    g.fillRect(cx + s(3.3), cy + s(0.5), s(2.2), s(3.5));
                     break;
 
+                // 리우 - 예수상 (십자가 팔 + 중앙 상체)
                 case 'christ_statue':
-                    g.fillStyle(mainCol, 1);
-                    g.fillRect(cx - s(2.2), cy - s(5.5), s(4.4), s(13));
-                    g.lineStyle(2.6 * scale, mainCol, 1);
-                    g.lineBetween(cx - s(8), cy - s(3.2), cx + s(8), cy - s(3.2));
-                    g.fillCircle(cx, cy - s(7.5), s(2.2));
+                    g.fillStyle(c, 1);
+                    g.fillRect(cx - s(2.2), cy - s(6.0), s(4.4), s(13.5));
+                    g.lineStyle(2.6 * scale, c, 1);
+                    g.lineBetween(cx - s(8.4), cy - s(3.4), cx + s(8.4), cy - s(3.4));
+                    g.fillCircle(cx, cy - s(8.0), s(2.2));
                     break;
 
+                // 멕시코시티 - 소칼로 계단식 피라미드
                 case 'aztec_step':
-                    g.fillStyle(mainCol, 1);
-                    g.fillRect(cx - s(8.8), cy + s(3.8), s(17.6), s(3.7));
-                    g.fillRect(cx - s(6.6), cy + s(0.2), s(13.2), s(3.6));
-                    g.fillRect(cx - s(4.4), cy - s(3.4), s(8.8), s(3.6));
-                    g.fillRect(cx - s(2.2), cy - s(6.8), s(4.4), s(3.4));
+                    g.fillStyle(c, 1);
+                    g.fillRect(cx - s(9.0), cy + s(3.8), s(18.0), s(3.7));
+                    g.fillRect(cx - s(7.0), cy + s(0.2), s(14.0), s(3.6));
+                    g.fillRect(cx - s(4.8), cy - s(3.4), s(9.6), s(3.6));
+                    g.fillRect(cx - s(2.4), cy - s(7.0), s(4.8), s(3.6));
                     break;
 
+                // 방콕 - 왓아룬 (불탑 첨탑)
                 case 'wat_arun':
+                    g.fillStyle(c, 1);
+                    g.fillTriangle(cx, cy - s(11.0), cx - s(6.8), cy + s(7.5), cx + s(6.8), cy + s(7.5));
+                    g.fillStyle(white, 0.9);
+                    g.fillCircle(cx, cy - s(1.2), s(2.3));
+                    break;
+
+                // 하노이 - 하롱베이 (쌍바위 봉우리)
                 case 'halong_rock':
+                    g.fillStyle(c, 1);
+                    g.fillTriangle(cx - s(5.2), cy - s(8.5), cx - s(8.8), cy + s(7.5), cx - s(1.0), cy + s(7.5));
+                    g.fillTriangle(cx + s(4.6), cy - s(6.0), cx + s(1.0), cy + s(7.5), cx + s(8.8), cy + s(7.5));
+                    break;
+
+                // 마닐라 - 인트라무로스 (성벽 + 아치 문)
                 case 'fort_arch':
+                    g.fillStyle(c, 1);
+                    g.fillRect(cx - s(8.0), cy - s(4.5), s(16.0), s(12.0));
+                    g.fillStyle(dark, 0.8);
+                    g.fillRect(cx - s(3.0), cy + s(1.5), s(6.0), s(6.0));
+                    break;
+
+                // 자카르타 - 모나스 (기념탑 + 상단 불꽃)
                 case 'monas_tower':
+                    g.fillStyle(c, 1);
+                    g.fillRect(cx - s(2.6), cy - s(6.2), s(5.2), s(13.7));
+                    g.fillStyle(white, 1);
+                    g.fillCircle(cx, cy - s(8.6), s(2.5));
+                    break;
+
+                // 홍콩 - 빅토리아피크 타워
                 case 'peak_tower':
                 default:
-                    g.fillStyle(mainCol, 1);
-                    g.fillTriangle(cx, cy - s(10), cx - s(7), cy + s(7.5), cx + s(7), cy + s(7.5));
-                    g.strokeTriangle(cx, cy - s(10), cx - s(7), cy + s(7.5), cx + s(7), cy + s(7.5));
-                    g.fillStyle(accentCol, 0.9);
-                    g.fillCircle(cx, cy - s(0.5), s(2.3));
+                    g.fillStyle(c, 1);
+                    g.fillTriangle(cx, cy - s(10.5), cx - s(7.2), cy + s(7.5), cx + s(7.2), cy + s(7.5));
+                    g.fillStyle(white, 0.9);
+                    g.fillCircle(cx, cy - s(0.8), s(2.4));
                     break;
             }
 
@@ -1409,7 +1474,6 @@
                 };
             }
 
-            // 구매된 땅에 구매자 색깔 랜드마크 렌더링
             rebuildOwnedLandmarks() {
                 if (!this.landmarkLayer) return;
                 this.landmarkLayer.removeAll(true);
@@ -1419,7 +1483,7 @@
                     if (tile.type !== 'property' || !tile.ownerId || !tile.ownerColorPhaser) return;
                     const pos = this.toPixel(tile.x, tile.y);
                     const lx = pos.centerX;
-                    const ly = pos.top + this.cellSize * 0.23;
+                    const ly = pos.top + this.cellSize * 0.22;
 
                     const g = drawOwnedLandmarkGraphic(this, tile.icon, lx, ly, tile.ownerColorPhaser, iconScale);
                     this.landmarkLayer.add(g);
@@ -1489,11 +1553,10 @@
                 });
             }
 
-            // 시계방향으로 한 칸씩 점프 이동 (출발 0번 지나거나 멈출 때 월급 50만원)
             movePlayerClockwise(player, steps, onComplete) {
                 const container = this.pawnContainers.get(player.id);
                 if (!container || steps <= 0) {
-                    if (onComplete) onComplete();
+                    if (onComplete) onComplete({ salaryReceived: 0 });
                     return;
                 }
 
@@ -1511,8 +1574,8 @@
                     const nextIndex = (prevIndex + 1) % this.tiles32.length;
 
                     if (nextIndex === 0) {
-                        player.money += 50;
-                        salaryReceived += 50;
+                        player.money += LAP_SALARY;
+                        salaryReceived += LAP_SALARY;
                         renderSidePanels(gamePlayers);
                     }
 
@@ -1554,13 +1617,14 @@
                 stepOnce();
             }
 
-            // 어디로든 문: 원하는 칸으로 즉시 이동
             teleportPlayerToTile(player, targetIndex, onComplete) {
                 const container = this.pawnContainers.get(player.id);
                 const safeIndex = ((targetIndex % this.tiles32.length) + this.tiles32.length) % this.tiles32.length;
+                let salaryReceived = 0;
 
                 if (safeIndex < (player.tileIndex || 0)) {
-                    player.money += 50;
+                    player.money += LAP_SALARY;
+                    salaryReceived += LAP_SALARY;
                     renderSidePanels(gamePlayers);
                 }
 
@@ -1568,7 +1632,7 @@
                 const pos = this.getPawnWorldPosition(player);
 
                 if (!container) {
-                    if (onComplete) onComplete();
+                    if (onComplete) onComplete({ salaryReceived });
                     return;
                 }
 
@@ -1591,7 +1655,7 @@
                             ease: 'Bounce.easeOut',
                             onComplete: () => {
                                 this.refreshAllPawnPositions();
-                                if (onComplete) onComplete();
+                                if (onComplete) onComplete({ salaryReceived });
                             }
                         });
                     }
@@ -1679,7 +1743,6 @@
                             }).setOrigin(0.5);
                         }
                     } else if (isProperty) {
-                        // 초기 상태에서는 빈 칸에 랜드마크를 그리지 않고 구매 시 구매자 색깔로 생성
                         this.add.text(pos.centerX, pos.top + this.cellSize * 0.50, tile.landmark, {
                             fontFamily: 'Jua',
                             fontSize: '9.5px',
@@ -1721,10 +1784,9 @@
             updateTurnBanner(statusMsg || `다음 ${nextPlayer.order}순서(${nextPlayer.name}) 턴`);
         }
 
-        // 도착 타일 상호작용 처리
         function handleTileLanding(player, tile, moveMeta = {}) {
             const salaryText = moveMeta.salaryReceived > 0
-                ? ` (출발 통과 월급 +${moveMeta.salaryReceived}만 원 포함)`
+                ? `\n(출발 통과 월급 +${moveMeta.salaryReceived}만 원 획득)`
                 : '';
 
             if (tile.type === 'corner') {
@@ -1764,8 +1826,8 @@
                             ...t,
                             onSelect: (chosenTile) => {
                                 closeTileModal();
-                                activeBoardScene.teleportPlayerToTile(player, chosenTile.index, () => {
-                                    handleTileLanding(player, chosenTile, { salaryReceived: 0 });
+                                activeBoardScene.teleportPlayerToTile(player, chosenTile.index, (teleMeta) => {
+                                    handleTileLanding(player, chosenTile, teleMeta);
                                 });
                             }
                         })),
@@ -1779,7 +1841,6 @@
                 }
 
                 if (tile.cornerKey === 'roulette') {
-                    // 카오스 룰렛은 추후 완성 예정
                     openTileModal({
                         title: '🎰 카오스 룰렛',
                         desc: `${player.name}님이 카오스 룰렛에 도착했습니다. (룰렛 효과는 추후 완성 예정)${salaryText}`,
@@ -1794,7 +1855,6 @@
             }
 
             if (tile.type === 'augment') {
-                // 실버/골드/프리즘 증강 선택은 추후 완성 예정
                 openTileModal({
                     title: `✨ ${AUGMENT_TIER_LABEL[tile.tier]} 증강 칸`,
                     desc: `${player.name}님이 [${AUGMENT_TIER_LABEL[tile.tier]} 증강] 칸에 도착했습니다. (증강 선택 UI는 추후 완성 예정)${salaryText}`,
@@ -1854,7 +1914,6 @@
                     return;
                 }
 
-                // 다른 플레이어가 구매한 땅 -> 통행료 지불
                 const owner = getPlayerById(tile.ownerId);
                 const toll = Math.max(10, Math.round(tile.price * 0.6));
                 const actualPaid = Math.min(player.money, toll);
@@ -1891,7 +1950,6 @@
 
             const activePlayer = getCurrentTurnPlayer();
 
-            // 감옥 2턴 휴식 처리
             if (activePlayer.jailTurns > 0) {
                 isBusy = true;
                 activePlayer.jailTurns -= 1;
