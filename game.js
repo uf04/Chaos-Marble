@@ -23,6 +23,8 @@ function createInitialGamePlayers(rawPlayers) {
             { name: '현우', isHost: false }
         ];
 
+    const startingMoney = getStartingMoneyByCount(baseList.length);
+
     return baseList.map((p, idx) => {
         const palette = PLAYER_COLORS[idx % PLAYER_COLORS.length];
         return {
@@ -32,7 +34,7 @@ function createInitialGamePlayers(rawPlayers) {
             order: idx + 1,
             colorHex: palette.hex,
             colorPhaser: palette.phaser,
-            money: STARTING_MONEY,
+            money: startingMoney,
             tileIndex: 0,
             jailTurns: 0,
             pendingDoor: false,
@@ -90,24 +92,35 @@ function getTileLineKey(tile) {
     return 'none';
 }
 
-function calculatePropertyToll(tile, owner) {
-    let toll = Math.max(10, Math.round(tile.price * 0.6));
-    if (!owner) return toll;
+function getPropertyMultiplierBreakdown(tile, owner) {
+    if (!owner) return { multiplier: 1, reasons: [] };
+    let multiplier = 1;
+    const reasons = [];
 
     if (tile.festivalMult && tile.festivalMult > 1) {
-        toll *= tile.festivalMult;
+        multiplier *= tile.festivalMult;
+        reasons.push(`축제 x${tile.festivalMult}`);
     }
     if (hasPassive(owner, 'p_chaos_king')) {
-        toll *= 2;
+        multiplier *= 2;
+        reasons.push('부동산왕 x2');
     }
     if (hasPassive(owner, 'p_line_mono')) {
         const line = getTileLineKey(tile);
         const sameLineCount = getPlayerProperties(owner).filter((t) => getTileLineKey(t) === line).length;
         if (sameLineCount >= 2) {
-            toll *= sameLineCount;
+            multiplier *= sameLineCount;
+            reasons.push(`라인독점 x${sameLineCount}`);
         }
     }
-    return Math.round(toll);
+    return { multiplier, reasons };
+}
+
+function calculatePropertyToll(tile, owner) {
+    const baseToll = Math.max(10, Math.round(tile.price * 0.6));
+    if (!owner) return baseToll;
+    const { multiplier } = getPropertyMultiplierBreakdown(tile, owner);
+    return Math.round(baseToll * multiplier);
 }
 
 function updateTurnBanner(extraText = '') {
@@ -153,13 +166,13 @@ function renderOpponentSlot(opp) {
     const isTurn = opp.order === currentTurnOrder;
     const passivesHtml = opp.passives.length > 0
         ? opp.passives.map((p) => `<span class="passive-mini-tag" title="${p.name}: ${p.desc}">${p.name}</span>`).join('')
-        : `<span class="empty-aug-hint">없음</span>`;
+        : `<span class="empty-aug-hint">장착된 패시브 없음</span>`;
 
     const secretHoldsHtml = opp.holds.length > 0
         ? opp.holds.map((aug) => `
             <div class="secret-aug-chip ${aug.tier}" title="${AUGMENT_TIER_LABEL[aug.tier]} 보유 증강 (비공개)">?</div>
         `).join('')
-        : `<span class="empty-aug-hint">없음</span>`;
+        : `<span class="empty-aug-hint">보유 카드 없음</span>`;
 
     const statusBadges = [];
     if (opp.jailTurns > 0) statusBadges.push(`<span class="status-tag-pill">감옥 ${opp.jailTurns}</span>`);
@@ -370,6 +383,7 @@ socket.on('gameSessionSynced', ({ players }) => {
         renderSidePanels(gamePlayers);
         if (activeBoardScene) {
             activeBoardScene.rebuildRedCarpets();
+            activeBoardScene.rebuildPropertyVisuals();
             activeBoardScene.rebuildPawns();
         }
     }
@@ -837,6 +851,7 @@ class ChaosBoardScene extends Phaser.Scene {
         this.pawnLayer = null;
         this.landmarkLayer = null;
         this.carpetLayer = null;
+        this.propertyDynamicLayer = null;
     }
 
     toPixel(x, y) {
@@ -919,30 +934,110 @@ class ChaosBoardScene extends Phaser.Scene {
         });
     }
 
-    rebuildOwnedLandmarks() {
-        if (!this.landmarkLayer) return;
-        this.landmarkLayer.removeAll(true);
+    createMultiplierSignboard(tile, pos, multiplier, reasons) {
+        const signContainer = this.add.container(pos.left + this.cellSize - 3, pos.top + 3);
+        const signW = Math.max(30, Math.min(42, this.cellSize * 0.52));
+        const signH = 16;
+
+        // 팻말 지지대/말뚝 느낌의 하단 꼬리
+        const g = this.add.graphics();
+        const isHighMult = multiplier >= 4;
+        const fillMain = isHighMult ? 0xe74c3c : 0xf1c40f;
+        const borderMain = isHighMult ? 0x922b21 : 0xd35400;
+
+        // 반짝이는 외곽 글로우
+        g.fillStyle(0xfff176, 0.55);
+        g.fillRoundedRect(-signW - 3, -2, signW + 6, signH + 4, 7);
+
+        // 팻말 본체
+        g.fillStyle(fillMain, 1);
+        g.fillRoundedRect(-signW, 0, signW, signH, 5);
+        g.lineStyle(2, borderMain, 1);
+        g.strokeRoundedRect(-signW, 0, signW, signH, 5);
+
+        // 좌측 상단 반짝임 별
+        const sparkle = this.add.graphics();
+        drawSparkleStar(sparkle, -signW + 3, 2, 4.5, 0xffffff, 1);
+
+        const multText = this.add.text(-signW / 2, signH / 2, `x${multiplier}`, {
+            fontFamily: 'Jua',
+            fontSize: '12px',
+            color: isHighMult ? '#ffffff' : '#1f2d3d',
+            stroke: isHighMult ? '#641e16' : '#ffffff',
+            strokeThickness: 2
+        }).setOrigin(0.5);
+
+        signContainer.add([g, sparkle, multText]);
+
+        // 팻말 반짝임 + 살짝 흔들림 애니메이션
+        this.tweens.add({
+            targets: signContainer,
+            scaleX: { from: 0.96, to: 1.12 },
+            scaleY: { from: 0.96, to: 1.12 },
+            duration: 580,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.easeInOut'
+        });
+
+        this.tweens.add({
+            targets: sparkle,
+            alpha: { from: 0.2, to: 1 },
+            duration: 420,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.easeInOut'
+        });
+
+        return signContainer;
+    }
+
+    rebuildPropertyVisuals() {
+        if (this.landmarkLayer) this.landmarkLayer.removeAll(true);
+        if (this.propertyDynamicLayer) this.propertyDynamicLayer.removeAll(true);
 
         const iconScale = Math.max(0.95, this.cellSize / 64);
+
         this.tiles32.forEach((tile) => {
-            if (tile.type !== 'property' || !tile.ownerId || !tile.ownerColorPhaser) return;
+            if (tile.type !== 'property') return;
             const pos = this.toPixel(tile.x, tile.y);
-            const lx = pos.centerX;
-            const ly = pos.top + this.cellSize * 0.22;
+            const owner = tile.ownerId ? getPlayerById(tile.ownerId) : null;
 
-            const g = drawOwnedLandmarkGraphic(this, tile.icon, lx, ly, tile.ownerColorPhaser, iconScale);
-            this.landmarkLayer.add(g);
+            // 1. 소유자 랜드마크 아이콘
+            if (tile.ownerId && tile.ownerColorPhaser && this.landmarkLayer) {
+                const lx = pos.centerX;
+                const ly = pos.top + this.cellSize * 0.22;
+                const g = drawOwnedLandmarkGraphic(this, tile.icon, lx, ly, tile.ownerColorPhaser, iconScale);
+                this.landmarkLayer.add(g);
+            }
 
-            if (tile.festivalMult && tile.festivalMult > 1) {
-                const festTag = this.add.text(pos.left + this.cellSize - 6, pos.top + 5, `x${tile.festivalMult}`, {
+            // 2. 하단 금액 표시: 미소유 시 '구매가', 소유 시 '통행료'
+            if (this.propertyDynamicLayer) {
+                const isOwned = !!tile.ownerId;
+                const bottomValue = isOwned ? calculatePropertyToll(tile, owner) : tile.price;
+                const bottomText = this.add.text(pos.centerX, pos.top + this.cellSize * 0.88, `${bottomValue}만`, {
                     fontFamily: 'Jua',
-                    fontSize: '10px',
-                    color: '#ffffff',
-                    backgroundColor: '#e67e22'
-                }).setOrigin(1, 0);
-                this.landmarkLayer.add(festTag);
+                    fontSize: isOwned ? '11.5px' : '10.5px',
+                    color: isOwned ? '#c0392b' : '#7f8c8d',
+                    stroke: isOwned ? '#ffffff' : undefined,
+                    strokeThickness: isOwned ? 2 : 0
+                }).setOrigin(0.5);
+                this.propertyDynamicLayer.add(bottomText);
+
+                // 3. 증강 효과 배율(x2 이상) 반짝이는 팻말 표시
+                if (isOwned && owner) {
+                    const { multiplier, reasons } = getPropertyMultiplierBreakdown(tile, owner);
+                    if (multiplier > 1) {
+                        const sign = this.createMultiplierSignboard(tile, pos, multiplier, reasons);
+                        this.propertyDynamicLayer.add(sign);
+                    }
+                }
             }
         });
+    }
+
+    rebuildOwnedLandmarks() {
+        this.rebuildPropertyVisuals();
     }
 
     createPawnVisual(player) {
@@ -1243,12 +1338,6 @@ class ChaosBoardScene extends Phaser.Scene {
                     fontSize: '14.5px',
                     color: '#1f2d3d'
                 }).setOrigin(0.5);
-
-                this.add.text(pos.centerX, pos.top + this.cellSize * 0.88, `${tile.price}만`, {
-                    fontFamily: 'Jua',
-                    fontSize: '10.5px',
-                    color: '#7f8c8d'
-                }).setOrigin(0.5);
             }
         });
 
@@ -1258,7 +1347,10 @@ class ChaosBoardScene extends Phaser.Scene {
 
         this.landmarkLayer = this.add.layer();
         this.landmarkLayer.setDepth(20);
-        this.rebuildOwnedLandmarks();
+
+        this.propertyDynamicLayer = this.add.layer();
+        this.propertyDynamicLayer.setDepth(24);
+        this.rebuildPropertyVisuals();
 
         this.pawnLayer = this.add.layer();
         this.pawnLayer.setDepth(30);
@@ -1384,6 +1476,7 @@ function applyChosenAugment(player, aug, onDone) {
         if (player.passives.length < MAX_PASSIVES) {
             player.passives.push(aug);
             renderSidePanels(gamePlayers);
+            if (activeBoardScene) activeBoardScene.rebuildPropertyVisuals();
             openTileModal({
                 title: `🛡️ 패시브 장착: ${aug.name}`,
                 desc: `[${aug.name}] 패시브가 슬롯에 등록되었습니다. (${player.passives.length}/${MAX_PASSIVES})`,
@@ -1420,6 +1513,7 @@ function openSlotOverflowModal(player, slotType, newAug, onDone) {
         onClick: () => {
             list.splice(idx, 1, newAug);
             renderSidePanels(gamePlayers);
+            if (activeBoardScene) activeBoardScene.rebuildPropertyVisuals();
             openTileModal({
                 title: '🔄 증강 교체 완료',
                 desc: `[${existing.name}]을(를) 버리고 [${newAug.name}]을(를) 장착했습니다.`,
@@ -1622,7 +1716,7 @@ function executeInstantAugment(player, aug, onDone) {
                             chosenProp.ownerColorPhaser = null;
                             chosenProp.festivalMult = 1;
                             playSfx('playTollPay');
-                            activeBoardScene.rebuildOwnedLandmarks();
+                            activeBoardScene.rebuildPropertyVisuals();
                             openTileModal({
                                 title: '💥 강제 매각 완료!',
                                 desc: `[${chosenProp.city}]의 소유권이 초기화되어 빈 땅이 되었습니다.`,
@@ -1816,7 +1910,7 @@ function useHoldAugment(holdIndex) {
                             chosenProp.ownerId = player.id;
                             chosenProp.ownerColorPhaser = player.colorPhaser;
                             playSfx('playBuyLand');
-                            activeBoardScene.rebuildOwnedLandmarks();
+                            activeBoardScene.rebuildPropertyVisuals();
                             renderSidePanels(gamePlayers);
                             openTileModal({
                                 title: '🎉 땅 강탈 성공!',
@@ -2011,7 +2105,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
                         tile.ownerId = player.id;
                         tile.ownerColorPhaser = player.colorPhaser;
                         playSfx('playBuyLand');
-                        activeBoardScene.rebuildOwnedLandmarks();
+                        activeBoardScene.rebuildPropertyVisuals();
                         renderSidePanels(gamePlayers);
                         completeTurnStep(player, {
                             allowDouble,
@@ -2045,7 +2139,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
             if (hasPassive(player, 'g_festival')) {
                 tile.festivalMult = (tile.festivalMult || 1) * 2;
                 playSfx('playAugmentSelect');
-                activeBoardScene.rebuildOwnedLandmarks();
+                activeBoardScene.rebuildPropertyVisuals();
                 festivalMsg = `\n🎉 [축제] 발동! [${tile.city}] 통행료가 x${tile.festivalMult}배로 상승했습니다!`;
             }
             openTileModal({
@@ -2103,7 +2197,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
                         tile.ownerId = player.id;
                         tile.ownerColorPhaser = player.colorPhaser;
                         playSfx('playBuyLand');
-                        activeBoardScene.rebuildOwnedLandmarks();
+                        activeBoardScene.rebuildPropertyVisuals();
                         renderSidePanels(gamePlayers);
                         completeTurnStep(player, {
                             allowDouble,

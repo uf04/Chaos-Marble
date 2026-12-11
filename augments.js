@@ -1,7 +1,14 @@
-const STARTING_MONEY = 500;
+const STARTING_MONEY = 2000;
 const BASE_SALARY = 100;
 const MAX_PASSIVES = 2;
 const MAX_HOLDS = 4;
+
+function getStartingMoneyByCount(playerCount) {
+    if (playerCount === 2) return 1000;
+    if (playerCount === 3) return 1500;
+    if (playerCount === 4) return 2000;
+    return STARTING_MONEY;
+}
 
 const PLAYER_COLORS = [
     { hex: '#e74c3c', phaser: 0xe74c3c, name: '빨강' },
