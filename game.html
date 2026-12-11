@@ -17,7 +17,10 @@
             <div class="room-pill" id="hud-room-code">ROOM: -</div>
             <div class="turn-banner" id="hud-turn-status">1순서 턴 · 주사위를 굴려주세요</div>
         </div>
-        <button class="lobby-back-btn" onclick="returnToLobby()">나가기</button>
+        <div class="hud-right-group">
+            <button class="settings-open-btn" id="btn-open-settings" type="button">⚙️ 설정</button>
+            <button class="lobby-back-btn" onclick="returnToLobby()">나가기</button>
+        </div>
     </header>
 
     <main class="game-layout">
@@ -68,6 +71,7 @@
         </aside>
     </main>
 
+    <!-- 게임 이벤트 모달 -->
     <div class="modal-backdrop" id="tile-modal">
         <div class="modal-card">
             <div class="modal-title" id="modal-title">알림</div>
@@ -78,6 +82,53 @@
         </div>
     </div>
 
+    <!-- ⚙️ 설정 모달 (사운드 탭) -->
+    <div class="modal-backdrop" id="settings-modal">
+        <div class="modal-card settings-modal-card">
+            <div class="modal-title">⚙️ 게임 설정</div>
+
+            <div class="settings-tabs">
+                <button type="button" class="settings-tab-btn active" data-tab="sound">🔊 사운드</button>
+            </div>
+
+            <div class="settings-tab-panel active" id="tab-panel-sound">
+                <div class="sound-control-row">
+                    <div class="sound-label-wrap">
+                        <span>🎚️ 마스터 볼륨</span>
+                        <span class="sound-val-badge" id="val-master">70%</span>
+                    </div>
+                    <input type="range" id="slider-master" class="sound-slider" min="0" max="100" value="70">
+                </div>
+
+                <div class="sound-control-row">
+                    <div class="sound-label-wrap">
+                        <span>🎵 배경 음악 (BGM)</span>
+                        <span class="sound-val-badge" id="val-bgm">45%</span>
+                    </div>
+                    <input type="range" id="slider-bgm" class="sound-slider" min="0" max="100" value="45">
+                </div>
+
+                <div class="sound-control-row">
+                    <div class="sound-label-wrap">
+                        <span>🎲 효과음 (SFX)</span>
+                        <span class="sound-val-badge" id="val-sfx">80%</span>
+                    </div>
+                    <input type="range" id="slider-sfx" class="sound-slider" min="0" max="100" value="80">
+                </div>
+
+                <div class="sound-quick-actions">
+                    <button type="button" class="modal-btn warning" id="btn-toggle-mute">🔇 전체 음소거</button>
+                    <button type="button" class="modal-btn secondary" id="btn-test-sfx">🔔 효과음 테스트</button>
+                </div>
+            </div>
+
+            <div class="modal-actions">
+                <button type="button" class="modal-btn primary" id="btn-close-settings">닫기</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="sound.js"></script>
     <script src="augments.js"></script>
     <script src="game.js"></script>
 </body>

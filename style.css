@@ -728,3 +728,100 @@ body {
     transform: translateY(2px);
     box-shadow: none;
 }
+
+.hud-right-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.settings-open-btn {
+    background: #34495e;
+    color: #fff;
+    border: none;
+    border-radius: 10px;
+    padding: 6px 13px;
+    font-family: 'Jua', sans-serif;
+    font-size: 15px;
+    cursor: pointer;
+    box-shadow: 0 3px 0 #1c2833;
+}
+
+.settings-open-btn:active {
+    transform: translateY(2px);
+    box-shadow: none;
+}
+
+.settings-modal-card {
+    max-width: 430px;
+}
+
+.settings-tabs {
+    display: flex;
+    gap: 8px;
+    border-bottom: 2px solid #f5b041;
+    padding-bottom: 8px;
+}
+
+.settings-tab-btn {
+    background: #fef5e7;
+    border: 2px solid #f5b041;
+    color: #7e5109;
+    border-radius: 10px;
+    padding: 6px 14px;
+    font-family: 'Jua', sans-serif;
+    font-size: 15px;
+    cursor: pointer;
+}
+
+.settings-tab-btn.active {
+    background: #f39c12;
+    color: #ffffff;
+    border-color: #d68910;
+}
+
+.settings-tab-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    background: #ffffff;
+    border: 2px solid #f7dc6f;
+    border-radius: 14px;
+    padding: 14px;
+}
+
+.sound-control-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.sound-label-wrap {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 15px;
+    color: #2c3e50;
+}
+
+.sound-val-badge {
+    background: #fef9e7;
+    border: 1.5px solid #f39c12;
+    color: #d35400;
+    padding: 1px 8px;
+    border-radius: 8px;
+    font-size: 13px;
+}
+
+.sound-slider {
+    width: 100%;
+    accent-color: #e67e22;
+    cursor: pointer;
+    height: 7px;
+}
+
+.sound-quick-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 4px;
+}
