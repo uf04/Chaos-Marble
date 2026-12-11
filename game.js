@@ -5,6 +5,14 @@ const savedPlayers = JSON.parse(sessionStorage.getItem('chaosMarblePlayers') || 
 
 document.getElementById('hud-room-code').innerText = `ROOM: ${roomCode}`;
 
+function playSfx(methodName, ...args) {
+    try {
+        if (typeof soundFX !== 'undefined' && soundFX && typeof soundFX[methodName] === 'function') {
+            soundFX[methodName](...args);
+        }
+    } catch (e) {}
+}
+
 function createInitialGamePlayers(rawPlayers) {
     const baseList = rawPlayers.length > 0
         ? rawPlayers
@@ -303,7 +311,7 @@ function openTileModal({ title, desc, actions = [], doorTiles = null, augChoices
                 <div class="aug-choice-body">${aug.desc}</div>
             `;
             card.addEventListener('click', () => {
-                if (typeof soundFX !== 'undefined') soundFX.playAugmentSelect();
+                playSfx('playAugmentSelect');
                 aug.onSelect(aug);
             });
             augChoiceGridEl.appendChild(card);
@@ -321,7 +329,7 @@ function openTileModal({ title, desc, actions = [], doorTiles = null, augChoices
             const titleText = t.city || t.label.replace('\n', ' ') || `(${t.x},${t.y})`;
             btn.innerText = `${t.index + 1}. ${titleText}`;
             btn.addEventListener('click', () => {
-                if (typeof soundFX !== 'undefined') soundFX.playClick();
+                playSfx('playClick');
                 t.onSelect(t);
             });
             doorTileGridEl.appendChild(btn);
@@ -336,7 +344,7 @@ function openTileModal({ title, desc, actions = [], doorTiles = null, augChoices
         btn.className = `modal-btn ${act.variant || 'primary'}`;
         btn.innerText = act.label;
         btn.addEventListener('click', () => {
-            if (typeof soundFX !== 'undefined') soundFX.playClick();
+            playSfx('playClick');
             closeTileModal();
             if (act.onClick) act.onClick();
         });
@@ -368,7 +376,7 @@ socket.on('gameSessionSynced', ({ players }) => {
 });
 
 function returnToLobby() {
-    if (typeof soundFX !== 'undefined') soundFX.playClick();
+    playSfx('playClick');
     window.location.href = 'index.html';
 }
 
@@ -1034,10 +1042,10 @@ class ChaosBoardScene extends Phaser.Scene {
                 const sal = getPlayerSalary(player);
                 player.money += sal;
                 salaryReceived += sal;
-                if (typeof soundFX !== 'undefined') soundFX.playCoinGain();
+                playSfx('playCoinGain');
                 renderSidePanels(gamePlayers);
-            } else if (typeof soundFX !== 'undefined') {
-                soundFX.playStepHop();
+            } else {
+                playSfx('playStepHop');
             }
 
             player.tileIndex = nextIndex;
@@ -1055,7 +1063,7 @@ class ChaosBoardScene extends Phaser.Scene {
                         player.money -= stolen;
                         vipOwner.money += stolen;
                         carpetRobbed += stolen;
-                        if (typeof soundFX !== 'undefined') soundFX.playTollPay();
+                        playSfx('playTollPay');
                         renderSidePanels(gamePlayers);
                     }
                 }
@@ -1105,7 +1113,7 @@ class ChaosBoardScene extends Phaser.Scene {
             const sal = getPlayerSalary(player);
             player.money += sal;
             salaryReceived += sal;
-            if (typeof soundFX !== 'undefined') soundFX.playCoinGain();
+            playSfx('playCoinGain');
             renderSidePanels(gamePlayers);
         }
 
@@ -1262,7 +1270,7 @@ function sendPlayerToJail(targetPlayer) {
     const jailIdx = activeBoardScene.tiles32.findIndex((t) => t.cornerKey === 'jail');
     targetPlayer.jailTurns = 2;
     targetPlayer.pendingDoor = false;
-    if (typeof soundFX !== 'undefined') soundFX.playJailAlarm();
+    playSfx('playJailAlarm');
     if (jailIdx >= 0) {
         activeBoardScene.teleportPlayerToTile(targetPlayer, jailIdx, { grantLapSalary: false });
     }
@@ -1439,7 +1447,7 @@ function executeInstantAugment(player, aug, onDone) {
     switch (aug.id) {
         case 's_relief': {
             player.money += 60;
-            if (typeof soundFX !== 'undefined') soundFX.playCoinGain();
+            playSfx('playCoinGain');
             renderSidePanels(gamePlayers);
             openTileModal({
                 title: '💰 재난 지원금 발동!',
@@ -1464,7 +1472,7 @@ function executeInstantAugment(player, aug, onDone) {
                 }
             });
             player.money += totalStolen;
-            if (totalStolen > 0 && typeof soundFX !== 'undefined') soundFX.playCoinGain();
+            if (totalStolen > 0) playSfx('playCoinGain');
             renderSidePanels(gamePlayers);
             openTileModal({
                 title: '🥷 소매치기 발동!',
@@ -1531,7 +1539,7 @@ function executeInstantAugment(player, aug, onDone) {
             const bestProp = getMostExpensiveOwnedProperty(player);
             if (!bestProp) {
                 player.money += 80;
-                if (typeof soundFX !== 'undefined') soundFX.playCoinGain();
+                playSfx('playCoinGain');
                 renderSidePanels(gamePlayers);
                 openTileModal({
                     title: '📣 강제 소환 (대체 보상)',
@@ -1562,7 +1570,7 @@ function executeInstantAugment(player, aug, onDone) {
                             const paid = Math.min(opp.money, toll);
                             opp.money -= paid;
                             player.money += paid;
-                            if (paid > 0 && typeof soundFX !== 'undefined') soundFX.playTollPay();
+                            if (paid > 0) playSfx('playTollPay');
                             renderSidePanels(gamePlayers);
                             openTileModal({
                                 title: '💸 강제 소환 & 통행료 징수!',
@@ -1580,7 +1588,7 @@ function executeInstantAugment(player, aug, onDone) {
             const oppProps = activeBoardScene.tiles32.filter((t) => t.type === 'property' && t.ownerId && t.ownerId !== player.id);
             if (oppProps.length === 0) {
                 player.money += 80;
-                if (typeof soundFX !== 'undefined') soundFX.playCoinGain();
+                playSfx('playCoinGain');
                 renderSidePanels(gamePlayers);
                 openTileModal({
                     title: '🚨 레드 버튼 (대체 보상)',
@@ -1613,7 +1621,7 @@ function executeInstantAugment(player, aug, onDone) {
                             chosenProp.ownerId = null;
                             chosenProp.ownerColorPhaser = null;
                             chosenProp.festivalMult = 1;
-                            if (typeof soundFX !== 'undefined') soundFX.playTollPay();
+                            playSfx('playTollPay');
                             activeBoardScene.rebuildOwnedLandmarks();
                             openTileModal({
                                 title: '💥 강제 매각 완료!',
@@ -1662,7 +1670,7 @@ function executeInstantAugment(player, aug, onDone) {
             const bestProp = getMostExpensiveOwnedProperty(player);
             if (!bestProp) {
                 player.money += 150;
-                if (typeof soundFX !== 'undefined') soundFX.playCoinGain();
+                playSfx('playCoinGain');
                 renderSidePanels(gamePlayers);
                 openTileModal({
                     title: '🌀 전이 마법 (대체 보상)',
@@ -1688,7 +1696,7 @@ function executeInstantAugment(player, aug, onDone) {
                 logs.push(`${opp.name} 소환 → 통행료 ${paid}만 원 징수`);
             });
 
-            if (typeof soundFX !== 'undefined') soundFX.playTollPay();
+            playSfx('playTollPay');
             renderSidePanels(gamePlayers);
             openTileModal({
                 title: `🌀 전이 마법 발동! → [${bestProp.city}]`,
@@ -1705,7 +1713,7 @@ function executeInstantAugment(player, aug, onDone) {
 
 function useHoldAugment(holdIndex) {
     if (isBusy) return;
-    if (typeof soundFX !== 'undefined') soundFX.playClick();
+    playSfx('playClick');
     const player = getCurrentTurnPlayer();
     const aug = player.holds[holdIndex];
     if (!aug) return;
@@ -1723,7 +1731,7 @@ function useHoldAugment(holdIndex) {
             player.holds.splice(holdIndex, 1);
             player.jailTurns = 0;
             triggerJailRelayIfNeeded(player);
-            if (typeof soundFX !== 'undefined') soundFX.playAugmentSelect();
+            playSfx('playAugmentSelect');
             renderSidePanels(gamePlayers);
             openTileModal({
                 title: '🔓 보석금 사용!',
@@ -1736,7 +1744,7 @@ function useHoldAugment(holdIndex) {
         case 'g_triple': {
             player.holds.splice(holdIndex, 1);
             player.nextRollTriple = true;
-            if (typeof soundFX !== 'undefined') soundFX.playAugmentSelect();
+            playSfx('playAugmentSelect');
             renderSidePanels(gamePlayers);
             openTileModal({
                 title: '🎲🎲🎲 트리플 장전!',
@@ -1749,7 +1757,7 @@ function useHoldAugment(holdIndex) {
         case 'g_double': {
             player.holds.splice(holdIndex, 1);
             player.nextRollDouble = true;
-            if (typeof soundFX !== 'undefined') soundFX.playAugmentSelect();
+            playSfx('playAugmentSelect');
             renderSidePanels(gamePlayers);
             openTileModal({
                 title: '🎲 확정 더블 장전!',
@@ -1762,7 +1770,7 @@ function useHoldAugment(holdIndex) {
         case 'p_light_barrier': {
             player.holds.splice(holdIndex, 1);
             player.barrierCount += 2;
-            if (typeof soundFX !== 'undefined') soundFX.playAugmentSelect();
+            playSfx('playAugmentSelect');
             renderSidePanels(gamePlayers);
             openTileModal({
                 title: '✨ 빛의 결계 소환!',
@@ -1807,7 +1815,7 @@ function useHoldAugment(holdIndex) {
                             }
                             chosenProp.ownerId = player.id;
                             chosenProp.ownerColorPhaser = player.colorPhaser;
-                            if (typeof soundFX !== 'undefined') soundFX.playBuyLand();
+                            playSfx('playBuyLand');
                             activeBoardScene.rebuildOwnedLandmarks();
                             renderSidePanels(gamePlayers);
                             openTileModal({
@@ -1843,7 +1851,7 @@ function useHoldAugment(holdIndex) {
             player.holds.splice(holdIndex, 1);
             miracleUsedPlayerIds.add(player.id);
             player.money = 50;
-            if (typeof soundFX !== 'undefined') soundFX.playAugmentSelect();
+            playSfx('playAugmentSelect');
             activeBoardScene.teleportPlayerToTile(player, 0, { grantLapSalary: false });
             renderSidePanels(gamePlayers);
             openTileModal({
@@ -1923,7 +1931,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
 
         if (tile.cornerKey === 'jail') {
             player.jailTurns = 2;
-            if (typeof soundFX !== 'undefined') soundFX.playJailAlarm();
+            playSfx('playJailAlarm');
             renderSidePanels(gamePlayers);
             openTileModal({
                 title: '🔒 감옥 수감!',
@@ -2002,7 +2010,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
                         player.money -= tile.price;
                         tile.ownerId = player.id;
                         tile.ownerColorPhaser = player.colorPhaser;
-                        if (typeof soundFX !== 'undefined') soundFX.playBuyLand();
+                        playSfx('playBuyLand');
                         activeBoardScene.rebuildOwnedLandmarks();
                         renderSidePanels(gamePlayers);
                         completeTurnStep(player, {
@@ -2036,7 +2044,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
             let festivalMsg = '';
             if (hasPassive(player, 'g_festival')) {
                 tile.festivalMult = (tile.festivalMult || 1) * 2;
-                if (typeof soundFX !== 'undefined') soundFX.playAugmentSelect();
+                playSfx('playAugmentSelect');
                 activeBoardScene.rebuildOwnedLandmarks();
                 festivalMsg = `\n🎉 [축제] 발동! [${tile.city}] 통행료가 x${tile.festivalMult}배로 상승했습니다!`;
             }
@@ -2064,7 +2072,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
             const actualPaid = Math.min(player.money, finalToll);
             player.money -= actualPaid;
             if (owner) owner.money += actualPaid;
-            if (actualPaid > 0 && typeof soundFX !== 'undefined') soundFX.playTollPay();
+            if (actualPaid > 0) playSfx('playTollPay');
 
             if (player.money <= 0 && !miracleUsedPlayerIds.has(player.id)) {
                 const miracleIdx = player.holds.findIndex((h) => h.id === 'p_miracle');
@@ -2072,7 +2080,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
                     player.holds.splice(miracleIdx, 1);
                     miracleUsedPlayerIds.add(player.id);
                     player.money = 50;
-                    if (typeof soundFX !== 'undefined') soundFX.playAugmentSelect();
+                    playSfx('playAugmentSelect');
                     activeBoardScene.teleportPlayerToTile(player, 0, { grantLapSalary: false });
                     note += `\n🔥 [구사일생] 발동! 50만 원을 가지고 출발 지점에서 부활했습니다!`;
                 }
@@ -2094,7 +2102,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
                         if (owner) owner.money += takeoverCost;
                         tile.ownerId = player.id;
                         tile.ownerColorPhaser = player.colorPhaser;
-                        if (typeof soundFX !== 'undefined') soundFX.playBuyLand();
+                        playSfx('playBuyLand');
                         activeBoardScene.rebuildOwnedLandmarks();
                         renderSidePanels(gamePlayers);
                         completeTurnStep(player, {
@@ -2171,7 +2179,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
                             const shiftedPaid = Math.min(victim.money, baseToll);
                             victim.money -= shiftedPaid;
                             if (owner) owner.money += shiftedPaid;
-                            if (shiftedPaid > 0 && typeof soundFX !== 'undefined') soundFX.playTollPay();
+                            if (shiftedPaid > 0) playSfx('playTollPay');
                             renderSidePanels(gamePlayers);
                             openTileModal({
                                 title: '👉 통행료 전가 완료!',
@@ -2253,7 +2261,7 @@ rollDiceBtn.addEventListener('click', () => {
     const activePlayer = getCurrentTurnPlayer();
 
     if (activePlayer.pendingDoor) {
-        if (typeof soundFX !== 'undefined') soundFX.playClick();
+        playSfx('playClick');
         openPendingDoorSelector(activePlayer);
         return;
     }
@@ -2277,7 +2285,7 @@ rollDiceBtn.addEventListener('click', () => {
     const totalTicks = 8;
     const rollTimer = setInterval(() => {
         tick += 1;
-        if (typeof soundFX !== 'undefined') soundFX.playDiceTick();
+        playSfx('playDiceTick');
         die1El.innerText = String(Math.floor(Math.random() * 6) + 1);
         die2El.innerText = String(Math.floor(Math.random() * 6) + 1);
         if (useTriple) die3El.innerText = String(Math.floor(Math.random() * 6) + 1);
@@ -2292,9 +2300,7 @@ rollDiceBtn.addEventListener('click', () => {
             const isTripleHit = useTriple && (d1 === d2 && d2 === d3);
             const isDouble = !useTriple ? (d1 === d2) : (d1 === d2 || d2 === d3 || d1 === d3);
 
-            if (typeof soundFX !== 'undefined') {
-                soundFX.playDiceResult(isDouble, isTripleHit);
-            }
+            playSfx('playDiceResult', isDouble, isTripleHit);
 
             die1El.innerText = String(d1);
             die2El.innerText = String(d2);
@@ -2310,17 +2316,17 @@ rollDiceBtn.addEventListener('click', () => {
             const passiveBonusNotes = [];
             if (hasPassive(activePlayer, 's_lucky7') && totalSteps === 7) {
                 activePlayer.money += 30;
-                if (typeof soundFX !== 'undefined') soundFX.playCoinGain();
+                playSfx('playCoinGain');
                 passiveBonusNotes.push('🍀 럭키 세븐 +30만 원!');
             }
             if (hasPassive(activePlayer, 'g_gold_dice')) {
                 if (isTripleHit) {
                     activePlayer.money += 333;
-                    if (typeof soundFX !== 'undefined') soundFX.playCoinGain();
+                    playSfx('playCoinGain');
                     passiveBonusNotes.push('👑 황금 주사위 트리플 +333만 원!');
                 } else if (isDouble) {
                     activePlayer.money += 22;
-                    if (typeof soundFX !== 'undefined') soundFX.playCoinGain();
+                    playSfx('playCoinGain');
                     passiveBonusNotes.push('✨ 황금 주사위 더블 +22만 원!');
                 }
             }
@@ -2424,71 +2430,107 @@ window.addEventListener('resize', () => {
     }
 });
 
-// ⚙️ 설정 모달 및 사운드 슬라이더 제어
-const settingsModalEl = document.getElementById('settings-modal');
-const sliderMaster = document.getElementById('slider-master');
-const sliderBgm = document.getElementById('slider-bgm');
-const sliderSfx = document.getElementById('slider-sfx');
-const valMaster = document.getElementById('val-master');
-const valBgm = document.getElementById('val-bgm');
-const valSfx = document.getElementById('val-sfx');
-const btnToggleMute = document.getElementById('btn-toggle-mute');
+// ⚙️ 설정 팝업 및 사운드 슬라이더 제어
+(function initSettingsPopup() {
+    const openBtn = document.getElementById('btn-open-settings');
+    const closeBtn = document.getElementById('btn-close-settings');
+    const modal = document.getElementById('settings-modal');
+    const sliderMaster = document.getElementById('slider-master');
+    const sliderBgm = document.getElementById('slider-bgm');
+    const sliderSfx = document.getElementById('slider-sfx');
+    const valMaster = document.getElementById('val-master');
+    const valBgm = document.getElementById('val-bgm');
+    const valSfx = document.getElementById('val-sfx');
+    const muteBtn = document.getElementById('btn-toggle-mute');
+    const testSfxBtn = document.getElementById('btn-test-sfx');
 
-function syncSettingsUI() {
-    if (typeof soundFX === 'undefined') return;
-    const m = Math.round(soundFX.settings.master * 100);
-    const b = Math.round(soundFX.settings.bgm * 100);
-    const s = Math.round(soundFX.settings.sfx * 100);
+    if (!openBtn || !modal) return;
 
-    sliderMaster.value = m;
-    sliderBgm.value = b;
-    sliderSfx.value = s;
+    function getAudioState() {
+        if (typeof soundFX !== 'undefined' && soundFX && soundFX.settings) {
+            return soundFX.settings;
+        }
+        return { master: 0.7, bgm: 0.45, sfx: 0.8, muted: false };
+    }
 
-    valMaster.innerText = `${m}%`;
-    valBgm.innerText = `${b}%`;
-    valSfx.innerText = `${s}%`;
+    function syncUI() {
+        const st = getAudioState();
+        const m = Math.round((st.master ?? 0.7) * 100);
+        const b = Math.round((st.bgm ?? 0.45) * 100);
+        const s = Math.round((st.sfx ?? 0.8) * 100);
 
-    btnToggleMute.innerText = soundFX.settings.muted ? '🔊 음소거 해제' : '🔇 전체 음소거';
-}
+        if (sliderMaster) sliderMaster.value = m;
+        if (sliderBgm) sliderBgm.value = b;
+        if (sliderSfx) sliderSfx.value = s;
 
-syncSettingsUI();
+        if (valMaster) valMaster.innerText = `${m}%`;
+        if (valBgm) valBgm.innerText = `${b}%`;
+        if (valSfx) valSfx.innerText = `${s}%`;
 
-document.getElementById('btn-open-settings').addEventListener('click', () => {
-    if (typeof soundFX !== 'undefined') soundFX.playClick();
-    syncSettingsUI();
-    settingsModalEl.classList.add('open');
-});
+        if (muteBtn) {
+            muteBtn.innerText = st.muted ? '🔊 음소거 해제' : '🔇 전체 음소거';
+        }
+    }
 
-document.getElementById('btn-close-settings').addEventListener('click', () => {
-    if (typeof soundFX !== 'undefined') soundFX.playClick();
-    settingsModalEl.classList.remove('open');
-});
+    syncUI();
 
-sliderMaster.addEventListener('input', (e) => {
-    const v = Number(e.target.value);
-    valMaster.innerText = `${v}%`;
-    if (typeof soundFX !== 'undefined') soundFX.setVolume('master', v);
-});
+    openBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        playSfx('playClick');
+        syncUI();
+        modal.classList.add('open');
+    });
 
-sliderBgm.addEventListener('input', (e) => {
-    const v = Number(e.target.value);
-    valBgm.innerText = `${v}%`;
-    if (typeof soundFX !== 'undefined') soundFX.setVolume('bgm', v);
-});
+    if (closeBtn) {
+        closeBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            playSfx('playClick');
+            modal.classList.remove('open');
+        });
+    }
 
-sliderSfx.addEventListener('input', (e) => {
-    const v = Number(e.target.value);
-    valSfx.innerText = `${v}%`;
-    if (typeof soundFX !== 'undefined') soundFX.setVolume('sfx', v);
-});
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) {
+            modal.classList.remove('open');
+        }
+    });
 
-btnToggleMute.addEventListener('click', () => {
-    if (typeof soundFX === 'undefined') return;
-    soundFX.toggleMute();
-    syncSettingsUI();
-    soundFX.playClick();
-});
+    if (sliderMaster) {
+        sliderMaster.addEventListener('input', (e) => {
+            const v = Number(e.target.value);
+            if (valMaster) valMaster.innerText = `${v}%`;
+            playSfx('setVolume', 'master', v);
+        });
+    }
 
-document.getElementById('btn-test-sfx').addEventListener('click', () => {
-    if (typeof soundFX !== 'undefined') soundFX.playDiceResult(true, false);
-});
+    if (sliderBgm) {
+        sliderBgm.addEventListener('input', (e) => {
+            const v = Number(e.target.value);
+            if (valBgm) valBgm.innerText = `${v}%`;
+            playSfx('setVolume', 'bgm', v);
+        });
+    }
+
+    if (sliderSfx) {
+        sliderSfx.addEventListener('input', (e) => {
+            const v = Number(e.target.value);
+            if (valSfx) valSfx.innerText = `${v}%`;
+            playSfx('setVolume', 'sfx', v);
+        });
+    }
+
+    if (muteBtn) {
+        muteBtn.addEventListener('click', () => {
+            playSfx('toggleMute');
+            syncUI();
+            playSfx('playClick');
+        });
+    }
+
+    if (testSfxBtn) {
+        testSfxBtn.addEventListener('click', () => {
+            playSfx('playDiceResult', true, false);
+        });
+    }
+})();
