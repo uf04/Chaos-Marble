@@ -1,4 +1,4 @@
-const SERVER_URL = sessionStorage.getItem('chaosMarbleServerUrl') || 'https://special-space-xylophone-69wvp64wvp95hrj74-3000.app.github.dev';
+const SERVER_URL = sessionStorage.getItem('chaosMarbleServerUrl') || 'http://localhost:3000';
 const roomCode = sessionStorage.getItem('chaosMarbleRoomCode') || 'TEST';
 const myNickname = sessionStorage.getItem('chaosMarbleNickname') || '플레이어';
 const savedPlayers = JSON.parse(sessionStorage.getItem('chaosMarblePlayers') || '[]');
@@ -43,14 +43,15 @@ let currentTurnOrder = 1;
 let isBusy = false;
 let activeBoardScene = null;
 let redCarpetTiles = new Map();
+let miracleUsedPlayerIds = new Set();
 
 function hasPassive(player, passiveId) {
     return player.passives.some((a) => a.id === passiveId);
 }
 
 function getPlayerSalary(player) {
-    if (hasPassive(player, 'g_promotion')) return 100;
-    if (hasPassive(player, 's_worker')) return 70;
+    if (hasPassive(player, 'g_promotion')) return 150;
+    if (hasPassive(player, 's_worker')) return 120;
     return BASE_SALARY;
 }
 
@@ -349,8 +350,11 @@ socket.on('gameSessionSynced', ({ players }) => {
     if (players && players.length > 0 && !isBusy) {
         gamePlayers = createInitialGamePlayers(players);
         currentTurnOrder = 1;
+        miracleUsedPlayerIds.clear();
+        redCarpetTiles.clear();
         renderSidePanels(gamePlayers);
         if (activeBoardScene) {
+            activeBoardScene.rebuildRedCarpets();
             activeBoardScene.rebuildPawns();
         }
     }
@@ -864,13 +868,38 @@ class ChaosBoardScene extends Phaser.Scene {
         redCarpetTiles.forEach((ownerId, tileIdx) => {
             const tile = this.tiles32[tileIdx];
             if (!tile) return;
+            const owner = getPlayerById(ownerId);
+            const carpetColor = owner ? owner.colorPhaser : 0xe74c3c;
+
             const pos = this.toPixel(tile.x, tile.y);
+            const pad = 3;
+            const x = pos.left + pad;
+            const y = pos.top + pad;
+            const w = this.cellSize - pad * 2;
+            const h = this.cellSize - pad * 2;
+
             const g = this.add.graphics();
-            g.fillStyle(0xe74c3c, 0.26);
-            g.fillRoundedRect(pos.left + 4, pos.top + 4, this.cellSize - 8, this.cellSize - 8, 6);
-            g.lineStyle(2, 0xc0392b, 0.85);
-            g.strokeRoundedRect(pos.left + 4, pos.top + 4, this.cellSize - 8, this.cellSize - 8, 6);
+            g.fillStyle(carpetColor, 0.34);
+            g.fillRoundedRect(x, y, w, h, 7);
+
+            g.fillStyle(carpetColor, 0.22);
+            g.fillRect(x + w * 0.16, y + 2, w * 0.68, h - 4);
+
+            g.lineStyle(3, carpetColor, 0.98);
+            g.strokeRoundedRect(x, y, w, h, 7);
+            g.lineStyle(1.5, 0xffffff, 0.85);
+            g.strokeRoundedRect(x + 2.5, y + 2.5, w - 5, h - 5, 5);
+
             this.carpetLayer.add(g);
+
+            const badge = this.add.text(pos.left + 6, pos.top + 4, 'VIP', {
+                fontFamily: 'Jua',
+                fontSize: '10px',
+                color: '#ffffff',
+                backgroundColor: owner ? owner.colorHex : '#c0392b',
+                padding: { x: 3, y: 1 }
+            }).setOrigin(0, 0);
+            this.carpetLayer.add(badge);
         });
     }
 
@@ -1240,12 +1269,50 @@ function tryBlockNegativeEffect(targetPlayer, attackerName, effectLabel) {
     return null;
 }
 
-function drawTwoAugments(tier, excludeIds = []) {
+function isMiracleAvailableInPool() {
+    const alreadyHeld = gamePlayers.some((p) => p.holds.some((h) => h.id === 'p_miracle'));
+    return !alreadyHeld;
+}
+
+function pickWeightedAugment(candidates) {
+    const totalWeight = candidates.reduce((acc, item) => acc + (item.weight ?? 1), 0);
+    let r = Math.random() * totalWeight;
+    for (const item of candidates) {
+        r -= (item.weight ?? 1);
+        if (r <= 0) return { ...item };
+    }
+    return { ...candidates[candidates.length - 1] };
+}
+
+function drawTwoAugments(player, tier, excludeIds = []) {
     const pool = AUGMENT_POOL[tier] || AUGMENT_POOL.silver;
-    const candidates = pool.filter((a) => !excludeIds.includes(a.id));
-    const source = candidates.length >= 2 ? candidates : pool;
-    const shuffled = [...source].sort(() => Math.random() - 0.5);
-    return shuffled.slice(0, 2).map((item) => ({ ...item }));
+    const equippedPassiveIds = new Set(player.passives.map((p) => p.id));
+    const miracleBlocked = !isMiracleAvailableInPool();
+
+    let candidates = pool.filter((a) => {
+        if (excludeIds.includes(a.id)) return false;
+        if (a.kind === 'passive' && equippedPassiveIds.has(a.id)) return false;
+        if (a.id === 'p_miracle' && miracleBlocked) return false;
+        return true;
+    });
+
+    if (candidates.length < 2) {
+        candidates = pool.filter((a) => {
+            if (a.kind === 'passive' && equippedPassiveIds.has(a.id)) return false;
+            if (a.id === 'p_miracle' && miracleBlocked) return false;
+            return true;
+        });
+    }
+
+    const picked = [];
+    const working = [...candidates];
+    while (picked.length < 2 && working.length > 0) {
+        const chosen = pickWeightedAugment(working);
+        picked.push(chosen);
+        const idx = working.findIndex((w) => w.id === chosen.id);
+        if (idx >= 0) working.splice(idx, 1);
+    }
+    return picked;
 }
 
 function openAugmentSelectionModal(player, tier, onDone, rerollsLeft = null) {
@@ -1254,7 +1321,7 @@ function openAugmentSelectionModal(player, tier, onDone, rerollsLeft = null) {
         ? rerollsLeft
         : (rerollIdx >= 0 ? 2 : 0);
 
-    const choices = drawTwoAugments(tier);
+    const choices = drawTwoAugments(player, tier);
 
     const actions = [];
     if (availableRerolls > 0) {
@@ -1729,21 +1796,30 @@ function useHoldAugment(holdIndex) {
         }
 
         case 'p_miracle': {
+            if (miracleUsedPlayerIds.has(player.id)) {
+                openTileModal({
+                    title: '사용 불가',
+                    desc: '구사일생은 게임 한 판당 한 번만 사용할 수 있습니다.',
+                    actions: [{ label: '확인', variant: 'secondary' }]
+                });
+                return;
+            }
             if (player.money > 0) {
                 openTileModal({
                     title: '구사일생',
-                    desc: '파산(보유 자금 0원) 상태일 때 사용하거나 자동 발동되는 보험 카드입니다.',
+                    desc: '게임당 1회 발동 가능. 파산(보유 자금 0원) 상태일 때 사용하거나 자동 발동되는 보험 카드입니다.',
                     actions: [{ label: '확인', variant: 'secondary' }]
                 });
                 return;
             }
             player.holds.splice(holdIndex, 1);
+            miracleUsedPlayerIds.add(player.id);
             player.money = 50;
             activeBoardScene.teleportPlayerToTile(player, 0, { grantLapSalary: false });
             renderSidePanels(gamePlayers);
             openTileModal({
                 title: '🔥 구사일생 부활!',
-                desc: `${player.name}님이 50만 원을 가지고 출발 지점에서 부활했습니다!`,
+                desc: `${player.name}님이 50만 원을 가지고 출발 지점에서 부활했습니다! (이번 판 사용 완료)`,
                 actions: [{ label: '확인', variant: 'primary' }]
             });
             return;
@@ -1794,7 +1870,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
     const { salaryReceived = 0, carpetRobbed = 0, isDouble = false, allowDouble = true } = moveMeta;
     const extraLines = [];
     if (salaryReceived > 0) extraLines.push(`(출발 통과 월급 +${salaryReceived}만 원 획득)`);
-    if (carpetRobbed > 0) extraLines.push(`(V.I.P 레드 카펫에 걸려 -${carpetRobbed}만 원 강탈당함!)`);
+    if (carpetRobbed > 0) extraLines.push(`(V.I.P 카펫에 걸려 -${carpetRobbed}만 원 강탈당함!)`);
     if (allowDouble && isDouble) extraLines.push(`🎲 더블 달성! 확인 후 주사위를 한 번 더 굴릴 수 있습니다.`);
     const extraText = extraLines.length > 0 ? `\n${extraLines.join('\n')}` : '';
 
@@ -1957,10 +2033,11 @@ function handleTileLanding(player, tile, moveMeta = {}) {
             player.money -= actualPaid;
             if (owner) owner.money += actualPaid;
 
-            if (player.money <= 0) {
+            if (player.money <= 0 && !miracleUsedPlayerIds.has(player.id)) {
                 const miracleIdx = player.holds.findIndex((h) => h.id === 'p_miracle');
                 if (miracleIdx >= 0) {
                     player.holds.splice(miracleIdx, 1);
+                    miracleUsedPlayerIds.add(player.id);
                     player.money = 50;
                     activeBoardScene.teleportPlayerToTile(player, 0, { grantLapSalary: false });
                     note += `\n🔥 [구사일생] 발동! 50만 원을 가지고 출발 지점에서 부활했습니다!`;
