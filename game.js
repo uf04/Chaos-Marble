@@ -41,7 +41,7 @@ function createInitialGamePlayers(rawPlayers) {
             passives: [],
             holds: [],
             barrierCount: 0,
-            miracleCoins: 0,
+            reviveCoins: 0,
             nextRollTriple: false,
             nextRollDouble: false,
             jailRelayLeft: 0,
@@ -56,16 +56,13 @@ let isBusy = false;
 let isGameOver = false;
 let activeBoardScene = null;
 let redCarpetTiles = new Map();
+let miracleUsedPlayerIds = new Set();
 let miracleSelectedInGame = false;
 
 function getAlivePlayers() {
     return gamePlayers.filter((p) => !p.bankrupted);
 }
 
-/**
- * 파산 시 플레이어가 소유한 모든 땅을 매각(초기화)하고 보드 그래픽을 갱신
- * @returns {string[]} 매각된 도시명 배열
- */
 function releasePlayerProperties(player) {
     if (!activeBoardScene) return [];
     const soldCities = [];
@@ -92,11 +89,7 @@ function releasePlayerProperties(player) {
     return soldCities;
 }
 
-/**
- * 보유 자금이 0 이하일 때 파산/탈락(보유 땅 전량 매각 포함) 또는 구사일생(50만 원 + 출발지 부활 + 코인 1개) 처리
- * @returns {{ status: 'ok' | 'revived' | 'bankrupted', note: string }}
- */
-function evaluateBankruptcyOrMiracle(player, { grantReviveCoin = true } = {}) {
+function evaluateBankruptcyOrMiracle(player) {
     if (player.bankrupted) {
         return { status: 'bankrupted', note: '' };
     }
@@ -105,11 +98,10 @@ function evaluateBankruptcyOrMiracle(player, { grantReviveCoin = true } = {}) {
     }
 
     const miracleIdx = player.holds.findIndex((h) => h.id === 'p_miracle');
-    if (miracleIdx >= 0) {
+    if (miracleIdx >= 0 && !miracleUsedPlayerIds.has(player.id)) {
         player.holds.splice(miracleIdx, 1);
-        if (grantReviveCoin) {
-            player.miracleCoins += 1;
-        }
+        miracleUsedPlayerIds.add(player.id);
+        player.reviveCoins = (player.reviveCoins || 0) + 1;
         player.money = 50;
         player.tileIndex = 0;
         player.jailTurns = 0;
@@ -117,11 +109,12 @@ function evaluateBankruptcyOrMiracle(player, { grantReviveCoin = true } = {}) {
         playSfx('playAugmentSelect');
         if (activeBoardScene) {
             activeBoardScene.teleportPlayerToTile(player, 0, { grantLapSalary: false });
+            activeBoardScene.rebuildPawns();
         }
         renderSidePanels(gamePlayers);
         return {
             status: 'revived',
-            note: `\n🔥 [구사일생] 발동! (부활 코인 +1 · 보유 ${player.miracleCoins}개) 50만 원을 가지고 출발 지점에서 부활했습니다!`
+            note: `\n🔥 ${player.name}님의 [구사일생] 발동! (부활 코인 +1 · 보유 ${player.reviveCoins}개) 50만 원을 가지고 출발 지점에서 부활했습니다!`
         };
     }
 
@@ -131,11 +124,12 @@ function evaluateBankruptcyOrMiracle(player, { grantReviveCoin = true } = {}) {
     player.pendingDoor = false;
     player.nextRollDouble = false;
     player.nextRollTriple = false;
+    player.jailRelayLeft = 0;
 
     const soldCities = releasePlayerProperties(player);
     const soldText = soldCities.length > 0
-        ? `\n🏚️ 보유 땅 ${soldCities.length}곳(${soldCities.join(', ')})이 모두 매각되어 주인 없는 땅으로 돌아갑니다.`
-        : `\n🏚️ 매각할 보유 땅이 없었습니다.`;
+        ? `\n🏚️ 보유 땅 ${soldCities.length}곳(${soldCities.join(', ')})이 매각되어 빈 땅으로 돌아갔습니다.`
+        : `\n🏚️ 매각할 보유 땅이 없습니다.`;
 
     playSfx('playJailAlarm');
     renderSidePanels(gamePlayers);
@@ -150,14 +144,15 @@ function evaluateBankruptcyOrMiracle(player, { grantReviveCoin = true } = {}) {
 }
 
 function checkWinnerIfSingleSurvivor() {
+    if (isGameOver) return true;
     const alive = getAlivePlayers();
-    if (alive.length === 1 && !isGameOver) {
+    if (alive.length === 1) {
         isGameOver = true;
         isBusy = true;
         const winner = alive[0];
         updateTurnBanner(`🏆 최종 우승: ${winner.order}순서(${winner.name})!`);
         openTileModal({
-            title: '🏆 게임 종료 · 최종 우승!',
+            title: '🏆 최종 우승!',
             desc: `모든 상대가 파산하여 ${winner.order}순서(${winner.name})님이 최종 우승했습니다!\n최종 보유 자금: ${winner.money.toLocaleString()}만 원`,
             actions: [
                 {
@@ -301,7 +296,7 @@ function renderOpponentSlot(opp) {
     if (opp.jailTurns > 0) statusBadges.push(`<span class="status-tag-pill">감옥 ${opp.jailTurns}</span>`);
     if (opp.pendingDoor) statusBadges.push(`<span class="status-tag-pill door">문 대기</span>`);
     if (opp.barrierCount > 0) statusBadges.push(`<span class="status-tag-pill shield">결계 ${opp.barrierCount}</span>`);
-    if (opp.miracleCoins > 0) statusBadges.push(`<span class="status-tag-pill shield">부활코인 ${opp.miracleCoins}</span>`);
+    if (opp.reviveCoins > 0) statusBadges.push(`<span class="status-tag-pill shield">부활코인 ${opp.reviveCoins}</span>`);
 
     return `
         <div class="opponent-slot">
@@ -316,7 +311,7 @@ function renderOpponentSlot(opp) {
                 </div>
                 <div class="money-box">
                     <span class="money-label">보유 자금</span>
-                    <span class="money-value">${opp.bankrupted ? '탈락' : `${opp.money.toLocaleString()}만`}</span>
+                    <span class="money-value">${opp.bankrupted ? '파산 탈락' : `${opp.money.toLocaleString()}만`}</span>
                 </div>
                 <div class="opp-aug-section">
                     <div class="secret-augments-row">
@@ -347,7 +342,7 @@ function renderSidePanels(players) {
     if (me.jailTurns > 0) statusTags.push(`감옥 ${me.jailTurns}턴`);
     if (me.pendingDoor) statusTags.push('문 대기');
     if (me.barrierCount > 0) statusTags.push(`결계 ${me.barrierCount}회`);
-    if (me.miracleCoins > 0) statusTags.push(`부활코인 ${me.miracleCoins}개`);
+    if (me.reviveCoins > 0) statusTags.push(`부활코인 ${me.reviveCoins}개`);
     const statusSuffix = statusTags.length > 0 ? ` [${statusTags.join(', ')}]` : '';
 
     const myCardEl = document.getElementById('my-profile-card');
@@ -508,6 +503,7 @@ socket.on('gameSessionSynced', ({ players }) => {
         gamePlayers = createInitialGamePlayers(players);
         currentTurnOrder = 1;
         isGameOver = false;
+        miracleUsedPlayerIds.clear();
         miracleSelectedInGame = false;
         redCarpetTiles.clear();
         renderSidePanels(gamePlayers);
@@ -951,606 +947,773 @@ function drawOwnedLandmarkGraphic(scene, iconKey, cx, cy, ownerColorPhaser, scal
         case 'aztec_step':
             g.fillStyle(c, 1);
             g.fillRect(cx - s(9.0), cy + s(3.8), s(18.0), s(3.7));
-            g.fillRect(cx - s(6.5), cy + s(0.2), s(13.0), s(3.6));
-            g.fillRect(cx - s(4.0), cy - s(3.4), s(8.0), s(3.6));
-            g.fillRect(cx - s(2.2), cy - s(6.4), s(4.4), s(3.0));
-            break;
-        case 'monas_tower':
-            g.fillStyle(c, 1);
-            g.fillRect(cx - s(6.4), cy + s(3.6), s(12.8), s(3.9));
-            g.fillRect(cx - s(2.1), cy - s(7.2), s(4.2), s(10.8));
-            g.fillStyle(0xf1c40f, 1);
-            g.fillCircle(cx, cy - s(9.0), s(2.2));
+            g.fillRect(cx - s(7.0), cy + s(0.2), s(14.0), s(3.6));
+            g.fillRect(cx - s(4.8), cy - s(3.4), s(9.6), s(3.6));
+            g.fillRect(cx - s(2.4), cy - s(7.0), s(4.8), s(3.6));
             break;
         case 'wat_arun':
             g.fillStyle(c, 1);
-            g.fillTriangle(cx, cy - s(10.5), cx - s(5.2), cy + s(7.5), cx + s(5.2), cy + s(7.5));
-            g.fillTriangle(cx - s(5.6), cy - s(3.0), cx - s(8.6), cy + s(7.5), cx - s(2.6), cy + s(7.5));
-            g.fillTriangle(cx + s(5.6), cy - s(3.0), cx + s(2.6), cy + s(7.5), cx + s(8.6), cy + s(7.5));
+            g.fillTriangle(cx, cy - s(11.0), cx - s(6.8), cy + s(7.5), cx + s(6.8), cy + s(7.5));
+            g.fillStyle(white, 0.9);
+            g.fillCircle(cx, cy - s(1.2), s(2.3));
             break;
         case 'halong_rock':
             g.fillStyle(c, 1);
-            g.fillTriangle(cx - s(2.6), cy - s(8.2), cx - s(8.2), cy + s(6.5), cx + s(2.6), cy + s(6.5));
-            g.fillTriangle(cx + s(3.4), cy - s(5.2), cx - s(1.0), cy + s(6.5), cx + s(8.2), cy + s(6.5));
-            g.lineStyle(1.8 * scale, 0x3498db, 0.9);
-            g.lineBetween(cx - s(9), cy + s(7.2), cx + s(9), cy + s(7.2));
+            g.fillTriangle(cx - s(5.2), cy - s(8.5), cx - s(8.8), cy + s(7.5), cx - s(1.0), cy + s(7.5));
+            g.fillTriangle(cx + s(4.6), cy - s(6.0), cx + s(1.0), cy + s(7.5), cx + s(8.8), cy + s(7.5));
             break;
         case 'fort_arch':
             g.fillStyle(c, 1);
-            g.fillRoundedRect(cx - s(8.2), cy - s(4.8), s(16.4), s(12.3), s(2));
-            g.fillStyle(white, 0.9);
-            g.fillCircle(cx, cy + s(1.6), s(3.4));
-            g.fillRect(cx - s(3.4), cy + s(1.6), s(6.8), s(5.9));
+            g.fillRect(cx - s(8.0), cy - s(4.5), s(16.0), s(12.0));
+            g.fillStyle(dark, 0.8);
+            g.fillRect(cx - s(3.0), cy + s(1.5), s(6.0), s(6.0));
+            break;
+        case 'monas_tower':
+            g.fillStyle(c, 1);
+            g.fillRect(cx - s(2.6), cy - s(6.2), s(5.2), s(13.7));
+            g.fillStyle(white, 1);
+            g.fillCircle(cx, cy - s(8.6), s(2.5));
             break;
         case 'peak_tower':
-            g.fillStyle(c, 1);
-            g.fillRect(cx - s(3.8), cy - s(1.8), s(7.6), s(9.3));
-            g.fillTriangle(cx - s(8.6), cy - s(6.2), cx + s(8.6), cy - s(6.2), cx, cy - s(1.2));
-            break;
         default:
             g.fillStyle(c, 1);
-            g.fillRect(cx - s(5.5), cy - s(5.5), s(11), s(11));
+            g.fillTriangle(cx, cy - s(10.5), cx - s(7.2), cy + s(7.5), cx + s(7.2), cy + s(7.5));
+            g.fillStyle(white, 0.9);
+            g.fillCircle(cx, cy - s(0.8), s(2.4));
             break;
     }
 
-    g.lineStyle(1.4 * scale, dark, 0.85);
-    g.strokeCircle(cx, cy, s(12.5));
     return g;
 }
 
-class BoardScene extends Phaser.Scene {
+class ChaosBoardScene extends Phaser.Scene {
     constructor() {
-        super('BoardScene');
+        super({ key: 'ChaosBoardScene' });
         this.tiles32 = [];
-        this.pawnContainers = {};
-        this.propertyContainers = {};
-        this.redCarpetContainer = null;
-        this.boardOriginX = 0;
-        this.boardOriginY = 0;
-        this.cellSize = 0;
+        this.cellSize = 60;
+        this.padding = 12;
+        this.pawnContainers = new Map();
+        this.pawnLayer = null;
+        this.landmarkLayer = null;
+        this.carpetLayer = null;
+        this.propertyDynamicLayer = null;
     }
 
-    gridToPixel(gx, gy) {
-        const visualRow = 8 - gy;
-        const left = this.boardOriginX + gx * this.cellSize;
-        const top = this.boardOriginY + visualRow * this.cellSize;
+    toPixel(x, y) {
+        const col = 8 - x;
+        const row = 8 - y;
         return {
-            left,
-            top,
-            centerX: left + this.cellSize / 2,
-            centerY: top + this.cellSize / 2
+            left: this.padding + col * this.cellSize,
+            top: this.padding + row * this.cellSize,
+            centerX: this.padding + (col + 0.5) * this.cellSize,
+            centerY: this.padding + (row + 0.5) * this.cellSize
         };
     }
 
-    create() {
-        activeBoardScene = this;
-        const width = this.scale.width;
-        const height = this.scale.height;
-
-        const boardSide = Math.min(width, height) - 12;
-        this.cellSize = boardSide / 9;
-        this.boardOriginX = (width - boardSide) / 2;
-        this.boardOriginY = (height - boardSide) / 2;
-
-        const frame = this.add.graphics();
-        frame.fillStyle(0xfffaf0, 1);
-        frame.fillRoundedRect(this.boardOriginX - 5, this.boardOriginY - 5, boardSide + 10, boardSide + 10, 16);
-        frame.lineStyle(4, 0xe67e22, 1);
-        frame.strokeRoundedRect(this.boardOriginX - 5, this.boardOriginY - 5, boardSide + 10, boardSide + 10, 16);
-
-        const innerLeft = this.boardOriginX + this.cellSize;
-        const innerTop = this.boardOriginY + this.cellSize;
-        const innerSize = this.cellSize * 7;
-
-        const innerField = this.add.graphics();
-        innerField.fillStyle(0xfef9e7, 1);
-        innerField.fillRoundedRect(innerLeft + 4, innerTop + 4, innerSize - 8, innerSize - 8, 12);
-        innerField.lineStyle(2, 0xf5cba7, 1);
-        innerField.strokeRoundedRect(innerLeft + 4, innerTop + 4, innerSize - 8, innerSize - 8, 12);
-
-        const centerX = innerLeft + innerSize / 2;
-        const centerY = innerTop + innerSize / 2;
-
-        this.add.text(centerX, centerY - 22, 'CHAOS MARBLE', {
-            fontFamily: 'Jua',
-            fontSize: `${Math.max(24, Math.round(innerSize * 0.095))}px`,
-            color: '#d35400',
-            stroke: '#ffffff',
-            strokeThickness: 6
-        }).setOrigin(0.5);
-
-        this.add.text(centerX, centerY + 22, '주사위를 굴려 증강을 모으세요!', {
-            fontFamily: 'Jua',
-            fontSize: `${Math.max(13, Math.round(innerSize * 0.042))}px`,
-            color: '#7f8c8d'
-        }).setOrigin(0.5);
-
-        this.tiles32 = buildOuterTiles32();
-        this.tiles32.forEach((tile) => {
-            const pos = this.gridToPixel(tile.x, tile.y);
-
-            if (tile.type === 'augment') {
-                renderShinyAugmentTile(this, tile, pos, this.cellSize);
-            } else if (tile.type === 'property') {
-                this.renderPropertyTile(tile, pos);
-            } else {
-                const cell = this.add.graphics();
-                cell.fillStyle(tile.color, 1);
-                cell.fillRoundedRect(pos.left + 2, pos.top + 2, this.cellSize - 4, this.cellSize - 4, 7);
-                cell.lineStyle(2.5, tile.border, 1);
-                cell.strokeRoundedRect(pos.left + 2, pos.top + 2, this.cellSize - 4, this.cellSize - 4, 7);
-
-                if (tile.type === 'corner' && tile.cornerKey !== 'start') {
-                    drawCornerGraphic(this, tile.cornerKey, pos.centerX, pos.centerY - this.cellSize * 0.11, this.cellSize);
-                    this.add.text(pos.centerX, pos.top + this.cellSize * 0.77, tile.label, {
-                        fontFamily: 'Jua',
-                        fontSize: `${Math.max(10, Math.round(this.cellSize * 0.15))}px`,
-                        color: '#2c3e50',
-                        align: 'center',
-                        stroke: '#ffffff',
-                        strokeThickness: 3
-                    }).setOrigin(0.5);
-                } else if (tile.type === 'corner' && tile.cornerKey === 'start') {
-                    this.add.text(pos.centerX, pos.centerY - this.cellSize * 0.12, tile.label, {
-                        fontFamily: 'Jua',
-                        fontSize: `${Math.max(14, Math.round(this.cellSize * 0.21))}px`,
-                        color: '#ffffff',
-                        align: 'center',
-                        stroke: '#1e8449',
-                        strokeThickness: 3.5
-                    }).setOrigin(0.5);
-
-                    drawStartLeftArrow(this, pos.centerX, pos.centerY + this.cellSize * 0.22, this.cellSize);
-                } else {
-                    this.add.text(pos.centerX, pos.centerY, tile.label, {
-                        fontFamily: 'Jua',
-                        fontSize: '12px',
-                        color: tile.textColor || '#2c3e50',
-                        align: 'center'
-                    }).setOrigin(0.5);
-                }
-            }
-        });
-
-        this.redCarpetContainer = this.add.container(0, 0);
-        this.rebuildRedCarpets();
-        this.rebuildPawns();
+    getPawnSlotOffset(slotIndex, totalInTile) {
+        if (totalInTile <= 1) return { dx: 0, dy: 0 };
+        const spread = this.cellSize * 0.21;
+        const offsets = [
+            { dx: -spread, dy: -spread },
+            { dx:  spread, dy: -spread },
+            { dx: -spread, dy:  spread },
+            { dx:  spread, dy:  spread }
+        ];
+        return offsets[slotIndex % offsets.length];
     }
 
-    renderPropertyTile(tile, pos) {
-        if (this.propertyContainers[tile.index]) {
-            this.propertyContainers[tile.index].destroy();
-        }
+    getPawnWorldPosition(player, overrideTileIndex = null) {
+        const idx = overrideTileIndex !== null ? overrideTileIndex : (player.tileIndex || 0);
+        const tile = this.tiles32[idx] || this.tiles32[0];
+        const basePos = this.toPixel(tile.x, tile.y);
 
-        const container = this.add.container(0, 0);
-        const owner = tile.ownerId ? getPlayerById(tile.ownerId) : null;
-        const fillHex = (owner && !owner.bankrupted)
-            ? blendColorWithWhite(tile.ownerColorPhaser, 0.76)
-            : tile.baseColor;
-        const borderHex = (owner && !owner.bankrupted) ? tile.ownerColorPhaser : tile.baseBorder;
+        const sameTilePlayers = gamePlayers.filter((p) => !p.bankrupted && (p.tileIndex || 0) === idx);
+        const slotIdx = Math.max(0, sameTilePlayers.findIndex((p) => p.id === player.id));
+        const offset = this.getPawnSlotOffset(slotIdx, sameTilePlayers.length);
 
-        const cell = this.add.graphics();
-        cell.fillStyle(fillHex, 1);
-        cell.fillRoundedRect(pos.left + 2, pos.top + 2, this.cellSize - 4, this.cellSize - 4, 7);
-        cell.lineStyle((owner && !owner.bankrupted) ? 3 : 2, borderHex, 1);
-        cell.strokeRoundedRect(pos.left + 2, pos.top + 2, this.cellSize - 4, this.cellSize - 4, 7);
-        container.add(cell);
-
-        const cityFontSize = Math.max(10, Math.round(this.cellSize * 0.145));
-        const cityText = this.add.text(pos.centerX, pos.top + this.cellSize * 0.18, tile.city, {
-            fontFamily: 'Jua',
-            fontSize: `${cityFontSize}px`,
-            color: '#1f2d3d',
-            align: 'center',
-            stroke: '#ffffff',
-            strokeThickness: 2
-        }).setOrigin(0.5);
-        container.add(cityText);
-
-        if (owner && !owner.bankrupted) {
-            const landmarkScale = Math.max(0.72, this.cellSize / 76);
-            const landmarkGraphic = drawOwnedLandmarkGraphic(
-                this,
-                tile.icon,
-                pos.centerX,
-                pos.centerY + this.cellSize * 0.02,
-                tile.ownerColorPhaser,
-                landmarkScale
-            );
-            container.add(landmarkGraphic);
-
-            const { multiplier } = getPropertyMultiplierBreakdown(tile, owner);
-            if (multiplier > 1) {
-                const badgeW = Math.max(22, this.cellSize * 0.34);
-                const badgeH = Math.max(13, this.cellSize * 0.19);
-                const bx = pos.left + this.cellSize - badgeW - 3;
-                const by = pos.top + this.cellSize - badgeH - 3;
-
-                const badgeBg = this.add.graphics();
-                badgeBg.fillStyle(0xe74c3c, 1);
-                badgeBg.fillRoundedRect(bx, by, badgeW, badgeH, 4);
-                badgeBg.lineStyle(1.2, 0xffffff, 1);
-                badgeBg.strokeRoundedRect(bx, by, badgeW, badgeH, 4);
-                container.add(badgeBg);
-
-                const multText = this.add.text(bx + badgeW / 2, by + badgeH / 2, `x${multiplier}`, {
-                    fontFamily: 'Jua',
-                    fontSize: `${Math.max(9, Math.round(this.cellSize * 0.125))}px`,
-                    color: '#ffffff'
-                }).setOrigin(0.5);
-                container.add(multText);
-            }
-        }
-
-        const bottomLabel = (owner && !owner.bankrupted)
-            ? `${calculatePropertyToll(tile, owner)}만`
-            : `${tile.price}만`;
-        const priceFontSize = Math.max(9, Math.round(this.cellSize * 0.13));
-        const priceText = this.add.text(pos.centerX, pos.top + this.cellSize * 0.84, bottomLabel, {
-            fontFamily: 'Jua',
-            fontSize: `${priceFontSize}px`,
-            color: (owner && !owner.bankrupted) ? '#c0392b' : '#5d6d7e',
-            align: 'center',
-            stroke: '#ffffff',
-            strokeThickness: 2
-        }).setOrigin(0.5);
-        container.add(priceText);
-
-        this.propertyContainers[tile.index] = container;
-    }
-
-    rebuildPropertyVisuals() {
-        this.tiles32.forEach((tile) => {
-            if (tile.type === 'property') {
-                const pos = this.gridToPixel(tile.x, tile.y);
-                this.renderPropertyTile(tile, pos);
-            }
-        });
-        this.rebuildPawns();
+        return {
+            x: basePos.centerX + offset.dx,
+            y: basePos.centerY + offset.dy
+        };
     }
 
     rebuildRedCarpets() {
-        if (!this.redCarpetContainer) return;
-        this.redCarpetContainer.removeAll(true);
+        if (!this.carpetLayer) return;
+        this.carpetLayer.removeAll(true);
 
-        redCarpetTiles.forEach((ownerId, tileIndex) => {
-            const tile = this.tiles32[tileIndex];
+        redCarpetTiles.forEach((ownerId, tileIdx) => {
+            const tile = this.tiles32[tileIdx];
+            if (!tile) return;
             const owner = getPlayerById(ownerId);
-            if (!tile || !owner || owner.bankrupted) return;
-            const pos = this.gridToPixel(tile.x, tile.y);
+            if (!owner || owner.bankrupted) return;
+            const carpetColor = owner.colorPhaser;
+
+            const pos = this.toPixel(tile.x, tile.y);
+            const pad = 3;
+            const x = pos.left + pad;
+            const y = pos.top + pad;
+            const w = this.cellSize - pad * 2;
+            const h = this.cellSize - pad * 2;
+
             const g = this.add.graphics();
-            g.lineStyle(3.5, owner.colorPhaser, 0.95);
-            g.strokeRoundedRect(pos.left + 5, pos.top + 5, this.cellSize - 10, this.cellSize - 10, 6);
-            this.redCarpetContainer.add(g);
+            g.fillStyle(carpetColor, 0.34);
+            g.fillRoundedRect(x, y, w, h, 7);
+
+            g.fillStyle(carpetColor, 0.22);
+            g.fillRect(x + w * 0.16, y + 2, w * 0.68, h - 4);
+
+            g.lineStyle(3, carpetColor, 0.98);
+            g.strokeRoundedRect(x, y, w, h, 7);
+            g.lineStyle(1.5, 0xffffff, 0.85);
+            g.strokeRoundedRect(x + 2.5, y + 2.5, w - 5, h - 5, 5);
+
+            this.carpetLayer.add(g);
+
+            const badge = this.add.text(pos.left + 6, pos.top + 4, 'VIP', {
+                fontFamily: 'Jua',
+                fontSize: '10px',
+                color: '#ffffff',
+                backgroundColor: owner.colorHex,
+                padding: { x: 3, y: 1 }
+            }).setOrigin(0, 0);
+            this.carpetLayer.add(badge);
         });
     }
 
-    getPawnOffset(order) {
-        const d = this.cellSize * 0.19;
-        const offsets = [
-            { dx: -d, dy: -d },
-            { dx: d,  dy: -d },
-            { dx: -d, dy: d },
-            { dx: d,  dy: d }
-        ];
-        return offsets[(order - 1) % offsets.length];
+    createMultiplierSignboard(tile, pos, multiplier, lineMonopolized = false) {
+        const signContainer = this.add.container(pos.left + this.cellSize - 3, pos.top + 3);
+        const signW = Math.max(30, Math.min(44, this.cellSize * 0.54));
+        const signH = 16;
+
+        const g = this.add.graphics();
+        const isHighMult = multiplier >= 4;
+        const fillMain = lineMonopolized ? 0x00bcd4 : (isHighMult ? 0xe74c3c : 0xf1c40f);
+        const borderMain = lineMonopolized ? 0x006064 : (isHighMult ? 0x922b21 : 0xd35400);
+        const glowColor = lineMonopolized ? 0x84ffff : 0xfff176;
+
+        g.fillStyle(glowColor, 0.6);
+        g.fillRoundedRect(-signW - 3, -2, signW + 6, signH + 4, 7);
+
+        g.fillStyle(fillMain, 1);
+        g.fillRoundedRect(-signW, 0, signW, signH, 5);
+        g.lineStyle(2, borderMain, 1);
+        g.strokeRoundedRect(-signW, 0, signW, signH, 5);
+
+        const sparkle = this.add.graphics();
+        drawSparkleStar(sparkle, -signW + 3, 2, 4.8, 0xffffff, 1);
+
+        const multText = this.add.text(-signW / 2, signH / 2, `x${multiplier}`, {
+            fontFamily: 'Jua',
+            fontSize: '12px',
+            color: (isHighMult || lineMonopolized) ? '#ffffff' : '#1f2d3d',
+            stroke: (isHighMult || lineMonopolized) ? '#1a252f' : '#ffffff',
+            strokeThickness: 2
+        }).setOrigin(0.5);
+
+        signContainer.add([g, sparkle, multText]);
+
+        this.tweens.add({
+            targets: signContainer,
+            scaleX: { from: 0.96, to: 1.14 },
+            scaleY: { from: 0.96, to: 1.14 },
+            duration: 560,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.easeInOut'
+        });
+
+        this.tweens.add({
+            targets: sparkle,
+            alpha: { from: 0.2, to: 1 },
+            duration: 400,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.easeInOut'
+        });
+
+        return signContainer;
+    }
+
+    drawLineMonopolyHighlight(tile, pos, ownerColorPhaser) {
+        const g = this.add.graphics();
+        const x = pos.left + 2;
+        const y = pos.top + 2;
+        const w = this.cellSize - 4;
+        const h = this.cellSize - 4;
+
+        g.lineStyle(3.2, 0x00e5ff, 0.95);
+        g.strokeRoundedRect(x, y, w, h, 7);
+
+        g.fillStyle(0x00e5ff, 0.22);
+        if (tile.y === 0) {
+            g.fillRect(x, y + h - 6, w, 5);
+        } else if (tile.x === 8) {
+            g.fillRect(x + 1, y, 5, h);
+        } else if (tile.y === 8) {
+            g.fillRect(x, y + 1, w, 5);
+        } else if (tile.x === 0) {
+            g.fillRect(x + w - 6, y, 5, h);
+        }
+
+        const star = this.add.graphics();
+        drawSparkleStar(star, pos.left + 8, pos.top + 8, 5, ownerColorPhaser || 0x00e5ff, 1);
+        this.tweens.add({
+            targets: star,
+            alpha: { from: 0.25, to: 1 },
+            scaleX: { from: 0.85, to: 1.25 },
+            scaleY: { from: 0.85, to: 1.25 },
+            duration: 500,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.easeInOut'
+        });
+
+        return [g, star];
+    }
+
+    rebuildPropertyVisuals() {
+        if (this.landmarkLayer) this.landmarkLayer.removeAll(true);
+        if (this.propertyDynamicLayer) this.propertyDynamicLayer.removeAll(true);
+
+        const iconScale = Math.max(0.95, this.cellSize / 64);
+
+        this.tiles32.forEach((tile) => {
+            if (tile.type !== 'property') return;
+            const pos = this.toPixel(tile.x, tile.y);
+            const rawOwner = tile.ownerId ? getPlayerById(tile.ownerId) : null;
+            const owner = (rawOwner && !rawOwner.bankrupted) ? rawOwner : null;
+
+            if (!owner && tile.ownerId) {
+                tile.ownerId = null;
+                tile.ownerColorPhaser = null;
+            }
+
+            if (owner) {
+                tile.color = blendColorWithWhite(owner.colorPhaser, 0.72);
+                tile.border = owner.colorPhaser;
+            } else {
+                tile.color = tile.baseColor;
+                tile.border = tile.baseBorder;
+            }
+
+            if (this.propertyDynamicLayer) {
+                const bgPatch = this.add.graphics();
+                bgPatch.fillStyle(tile.color, 1);
+                bgPatch.fillRoundedRect(pos.left + 1.5, pos.top + 1.5, this.cellSize - 3, this.cellSize - 3, 6);
+                bgPatch.lineStyle(owner ? 3.0 : 2.2, tile.border, 1);
+                bgPatch.strokeRoundedRect(pos.left + 1.5, pos.top + 1.5, this.cellSize - 3, this.cellSize - 3, 6);
+                this.propertyDynamicLayer.add(bgPatch);
+
+                const landmarkTxt = this.add.text(pos.centerX, pos.top + this.cellSize * 0.50, tile.landmark, {
+                    fontFamily: 'Jua',
+                    fontSize: '9.5px',
+                    color: '#34495e'
+                }).setOrigin(0.5);
+                this.propertyDynamicLayer.add(landmarkTxt);
+
+                const cityTxt = this.add.text(pos.centerX, pos.top + this.cellSize * 0.70, tile.city, {
+                    fontFamily: 'Jua',
+                    fontSize: '14.5px',
+                    color: '#1f2d3d'
+                }).setOrigin(0.5);
+                this.propertyDynamicLayer.add(cityTxt);
+            }
+
+            if (owner && tile.ownerColorPhaser && this.landmarkLayer) {
+                const lx = pos.centerX;
+                const ly = pos.top + this.cellSize * 0.22;
+                const g = drawOwnedLandmarkGraphic(this, tile.icon, lx, ly, tile.ownerColorPhaser, iconScale);
+                this.landmarkLayer.add(g);
+            }
+
+            if (this.propertyDynamicLayer) {
+                const isOwned = !!owner;
+                const bottomValue = isOwned ? calculatePropertyToll(tile, owner) : tile.price;
+                const bottomText = this.add.text(pos.centerX, pos.top + this.cellSize * 0.88, `${bottomValue}만`, {
+                    fontFamily: 'Jua',
+                    fontSize: isOwned ? '11.5px' : '10.5px',
+                    color: isOwned ? '#c0392b' : '#7f8c8d',
+                    stroke: isOwned ? '#ffffff' : undefined,
+                    strokeThickness: isOwned ? 2 : 0
+                }).setOrigin(0.5);
+                this.propertyDynamicLayer.add(bottomText);
+
+                if (isOwned && owner) {
+                    const { multiplier, lineMonopolized } = getPropertyMultiplierBreakdown(tile, owner);
+                    if (lineMonopolized) {
+                        const monoObjs = this.drawLineMonopolyHighlight(tile, pos, owner.colorPhaser);
+                        monoObjs.forEach((obj) => this.propertyDynamicLayer.add(obj));
+                    }
+                    if (multiplier > 1) {
+                        const sign = this.createMultiplierSignboard(tile, pos, multiplier, lineMonopolized);
+                        this.propertyDynamicLayer.add(sign);
+                    }
+                }
+            }
+        });
+    }
+
+    rebuildOwnedLandmarks() {
+        this.rebuildPropertyVisuals();
+    }
+
+    createPawnVisual(player) {
+        const radius = Math.max(10, Math.min(15, this.cellSize * 0.19));
+        const container = this.add.container(0, 0);
+
+        const barrierAura = this.add.graphics();
+        barrierAura.fillStyle(0x76ff03, 0.22);
+        barrierAura.fillCircle(0, 0, radius + 7);
+        barrierAura.lineStyle(2.4, 0x00e676, 0.95);
+        barrierAura.strokeCircle(0, 0, radius + 6);
+        barrierAura.lineStyle(2, 0xffffff, 0.9);
+        barrierAura.beginPath();
+        barrierAura.arc(0, 0, radius + 9, 0, Math.PI * 0.65, false);
+        barrierAura.strokePath();
+        barrierAura.beginPath();
+        barrierAura.arc(0, 0, radius + 9, Math.PI, Math.PI * 1.65, false);
+        barrierAura.strokePath();
+        barrierAura.setVisible(player.barrierCount > 0);
+
+        if (player.barrierCount > 0) {
+            this.tweens.add({
+                targets: barrierAura,
+                angle: 360,
+                duration: 2400,
+                repeat: -1,
+                ease: 'Linear'
+            });
+            this.tweens.add({
+                targets: barrierAura,
+                scaleX: { from: 0.95, to: 1.12 },
+                scaleY: { from: 0.95, to: 1.12 },
+                duration: 650,
+                yoyo: true,
+                repeat: -1,
+                ease: 'Sine.easeInOut'
+            });
+        }
+
+        const shadow = this.add.graphics();
+        shadow.fillStyle(0x000000, 0.25);
+        shadow.fillEllipse(0, radius * 0.72, radius * 1.7, radius * 0.85);
+
+        const body = this.add.graphics();
+        body.fillStyle(player.colorPhaser, 1);
+        body.fillCircle(0, 0, radius);
+        body.lineStyle(2.5, 0xffffff, 1);
+        body.strokeCircle(0, 0, radius);
+        body.lineStyle(1.4, 0x2c3e50, 0.55);
+        body.strokeCircle(0, 0, radius + 1.2);
+
+        const shine = this.add.graphics();
+        shine.fillStyle(0xffffff, 0.42);
+        shine.fillCircle(-radius * 0.32, -radius * 0.32, radius * 0.28);
+
+        const orderLabel = this.add.text(0, 0, String(player.order), {
+            fontFamily: 'Jua',
+            fontSize: `${Math.max(11, Math.round(radius * 1.05))}px`,
+            color: '#ffffff',
+            stroke: '#2c3e50',
+            strokeThickness: 2.5
+        }).setOrigin(0.5);
+
+        container.add([barrierAura, shadow, body, shine, orderLabel]);
+        container.setDepth(30 + player.order);
+        return container;
     }
 
     rebuildPawns() {
-        Object.values(this.pawnContainers).forEach((c) => c.destroy());
-        this.pawnContainers = {};
+        if (!this.pawnLayer) return;
+        this.pawnLayer.removeAll(true);
+        this.pawnContainers.clear();
 
         gamePlayers.forEach((player) => {
             if (player.bankrupted) return;
-
-            const tile = this.tiles32[player.tileIndex] || this.tiles32[0];
-            const pos = this.gridToPixel(tile.x, tile.y);
-            const offset = this.getPawnOffset(player.order);
-
-            const radius = Math.max(10, this.cellSize * 0.165);
-            const container = this.add.container(pos.centerX + offset.dx, pos.centerY + offset.dy);
-
-            const shadow = this.add.circle(0, 2, radius, 0x000000, 0.25);
-            const body = this.add.circle(0, 0, radius, player.colorPhaser, 1);
-            body.setStrokeStyle(2.5, 0xffffff, 1);
-
-            const numText = this.add.text(0, 0, `${player.order}`, {
-                fontFamily: 'Jua',
-                fontSize: `${Math.max(11, Math.round(radius * 1.15))}px`,
-                color: '#ffffff',
-                stroke: '#1f2d3d',
-                strokeThickness: 2
-            }).setOrigin(0.5);
-
-            container.add([shadow, body, numText]);
-            container.setDepth(20 + player.order);
-            this.pawnContainers[player.id] = container;
+            const container = this.createPawnVisual(player);
+            const pos = this.getPawnWorldPosition(player);
+            container.setPosition(pos.x, pos.y);
+            this.pawnLayer.add(container);
+            this.pawnContainers.set(player.id, container);
         });
     }
 
-    animateMovePlayer(player, steps, onComplete) {
-        const totalTiles = this.tiles32.length;
-        const stepQueue = [];
-        for (let i = 1; i <= steps; i++) {
-            stepQueue.push((player.tileIndex + i) % totalTiles);
+    refreshAllPawnPositions(skipPlayerId = null) {
+        this.rebuildPawns();
+    }
+
+    movePlayerClockwise(player, steps, onComplete) {
+        if (player.bankrupted) {
+            if (onComplete) onComplete({ salaryReceived: 0, carpetRobbed: 0 });
+            return;
+        }
+        const container = this.pawnContainers.get(player.id);
+        if (!container || steps <= 0) {
+            if (onComplete) onComplete({ salaryReceived: 0, carpetRobbed: 0 });
+            return;
         }
 
-        const passedStart = (player.tileIndex + steps) >= totalTiles;
-        const pawn = this.pawnContainers[player.id];
-        const offset = this.getPawnOffset(player.order);
-        const pathVisited = [];
+        const isVipMover = hasPassive(player, 'p_vip');
+        if (isVipMover) {
+            redCarpetTiles.forEach((ownerId, idx) => {
+                if (ownerId === player.id) redCarpetTiles.delete(idx);
+            });
+            redCarpetTiles.set(player.tileIndex || 0, player.id);
+            this.rebuildRedCarpets();
+        }
 
-        const runNextStep = (idx) => {
-            if (idx >= stepQueue.length) {
-                if (passedStart) {
-                    const salary = getPlayerSalary(player);
-                    player.money += salary;
-                    playSfx('playSalary');
-                    renderSidePanels(gamePlayers);
+        let remaining = steps;
+        let salaryReceived = 0;
+        let carpetRobbed = 0;
+
+        const stepOnce = () => {
+            if (remaining <= 0) {
+                const finalIdx = player.tileIndex || 0;
+                if (!isVipMover && redCarpetTiles.has(finalIdx)) {
+                    const vipOwnerId = redCarpetTiles.get(finalIdx);
+                    if (vipOwnerId && vipOwnerId !== player.id) {
+                        const vipOwner = getPlayerById(vipOwnerId);
+                        const stolen = Math.min(player.money, 100);
+                        if (stolen > 0 && vipOwner && !vipOwner.bankrupted) {
+                            player.money -= stolen;
+                            vipOwner.money += stolen;
+                            carpetRobbed += stolen;
+                            playSfx('playTollPay');
+                            renderSidePanels(gamePlayers);
+                        }
+                    }
                 }
-                if (onComplete) onComplete({ passedStart, pathVisited });
+                this.refreshAllPawnPositions();
+                if (onComplete) onComplete({ salaryReceived, carpetRobbed });
                 return;
             }
 
-            const nextTileIndex = stepQueue[idx];
-            player.tileIndex = nextTileIndex;
-            pathVisited.push(nextTileIndex);
-            const targetTile = this.tiles32[nextTileIndex];
-            const pos = this.gridToPixel(targetTile.x, targetTile.y);
-            playSfx('playStep');
+            const prevIndex = player.tileIndex || 0;
+            const nextIndex = (prevIndex + 1) % this.tiles32.length;
+
+            if (nextIndex === 0) {
+                const sal = getPlayerSalary(player);
+                player.money += sal;
+                salaryReceived += sal;
+                playSfx('playCoinGain');
+                renderSidePanels(gamePlayers);
+            } else {
+                playSfx('playStepHop');
+            }
+
+            player.tileIndex = nextIndex;
+            remaining -= 1;
+
+            if (isVipMover) {
+                redCarpetTiles.set(nextIndex, player.id);
+                this.rebuildRedCarpets();
+            }
+
+            const targetTile = this.tiles32[nextIndex];
+            const basePos = this.toPixel(targetTile.x, targetTile.y);
+            const sameTilePlayers = gamePlayers.filter((p) => !p.bankrupted && (p.tileIndex || 0) === nextIndex);
+            const slotIdx = Math.max(0, sameTilePlayers.findIndex((p) => p.id === player.id));
+            const offset = this.getPawnSlotOffset(slotIdx, sameTilePlayers.length);
+
+            const destX = basePos.centerX + offset.dx;
+            const destY = basePos.centerY + offset.dy;
 
             this.tweens.add({
-                targets: pawn,
-                x: pos.centerX + offset.dx,
-                y: pos.centerY + offset.dy,
-                duration: 140,
+                targets: container,
+                x: destX,
+                y: destY - 10,
+                scaleX: 1.16,
+                scaleY: 1.16,
+                duration: 90,
                 ease: 'Quad.easeOut',
-                onComplete: () => runNextStep(idx + 1)
+                onComplete: () => {
+                    this.tweens.add({
+                        targets: container,
+                        x: destX,
+                        y: destY,
+                        scaleX: 1,
+                        scaleY: 1,
+                        duration: 90,
+                        ease: 'Bounce.easeOut',
+                        onComplete: stepOnce
+                    });
+                }
             });
         };
 
-        runNextStep(0);
+        stepOnce();
     }
 
-    teleportPlayerToTile(player, targetTileIndex, { grantLapSalary = false, onComplete = null } = {}) {
-        const totalTiles = this.tiles32.length;
-        if (grantLapSalary && targetTileIndex < player.tileIndex) {
-            const salary = getPlayerSalary(player);
-            player.money += salary;
-            playSfx('playSalary');
+    teleportPlayerToTile(player, targetIndex, { grantLapSalary = true } = {}, onComplete) {
+        if (player.bankrupted) {
+            if (onComplete) onComplete({ salaryReceived: 0 });
+            return;
+        }
+        const container = this.pawnContainers.get(player.id);
+        const safeIndex = ((targetIndex % this.tiles32.length) + this.tiles32.length) % this.tiles32.length;
+        let salaryReceived = 0;
+
+        if (grantLapSalary && safeIndex < (player.tileIndex || 0)) {
+            const sal = getPlayerSalary(player);
+            player.money += sal;
+            salaryReceived += sal;
+            playSfx('playCoinGain');
             renderSidePanels(gamePlayers);
         }
-        player.tileIndex = (targetTileIndex + totalTiles) % totalTiles;
-        const targetTile = this.tiles32[player.tileIndex];
-        const pos = this.gridToPixel(targetTile.x, targetTile.y);
-        const offset = this.getPawnOffset(player.order);
-        const pawn = this.pawnContainers[player.id];
 
-        if (!pawn) {
-            if (onComplete) onComplete();
+        player.tileIndex = safeIndex;
+        const pos = this.getPawnWorldPosition(player);
+
+        if (!container) {
+            if (onComplete) onComplete({ salaryReceived });
             return;
         }
 
         this.tweens.add({
-            targets: pawn,
-            x: pos.centerX + offset.dx,
-            y: pos.centerY + offset.dy,
-            duration: 260,
-            ease: 'Back.easeOut',
+            targets: container,
+            x: pos.x,
+            y: pos.y - 18,
+            scaleX: 1.22,
+            scaleY: 1.22,
+            duration: 180,
+            ease: 'Quad.easeOut',
             onComplete: () => {
-                if (onComplete) onComplete();
+                this.tweens.add({
+                    targets: container,
+                    x: pos.x,
+                    y: pos.y,
+                    scaleX: 1,
+                    scaleY: 1,
+                    duration: 180,
+                    ease: 'Bounce.easeOut',
+                    onComplete: () => {
+                        this.refreshAllPawnPositions();
+                        if (onComplete) onComplete({ salaryReceived });
+                    }
+                });
             }
         });
     }
-}
 
-function getNextActivePlayer() {
-    const total = gamePlayers.length;
-    for (let i = 1; i <= total; i++) {
-        const candidateOrder = ((currentTurnOrder - 1 + i) % total) + 1;
-        const candidate = gamePlayers.find((p) => p.order === candidateOrder);
-        if (candidate && !candidate.bankrupted) {
-            return candidate;
-        }
-    }
-    return getAlivePlayers()[0] || gamePlayers[0];
-}
+    create() {
+        activeBoardScene = this;
+        const size = this.scale.width;
+        this.padding = 12;
+        const boardSize = size - this.padding * 2;
+        this.cellSize = boardSize / 9;
 
-function advanceTurn(extraTurn = false) {
-    if (checkWinnerIfSingleSurvivor()) return;
+        const bg = this.add.graphics();
+        bg.fillStyle(0xfffaf0, 1);
+        bg.fillRoundedRect(this.padding - 6, this.padding - 6, boardSize + 12, boardSize + 12, 16);
+        bg.lineStyle(3.5, 0xf39c12, 1);
+        bg.strokeRoundedRect(this.padding - 6, this.padding - 6, boardSize + 12, boardSize + 12, 16);
 
-    const currentPlayer = getCurrentTurnPlayer();
-    if (!extraTurn || currentPlayer.bankrupted) {
-        const nextPlayer = getNextActivePlayer();
-        currentTurnOrder = nextPlayer.order;
-    }
-    isBusy = false;
-    renderSidePanels(gamePlayers);
-}
+        const innerX = this.padding + this.cellSize;
+        const innerY = this.padding + this.cellSize;
+        const innerSize = this.cellSize * 7;
+        const centerBg = this.add.graphics();
+        centerBg.fillStyle(0xe8f8f5, 0.94);
+        centerBg.fillRoundedRect(innerX + 2, innerY + 2, innerSize - 4, innerSize - 4, 12);
+        centerBg.lineStyle(2, 0xa3e4d7, 1);
+        centerBg.strokeRoundedRect(innerX + 2, innerY + 2, innerSize - 4, innerSize - 4, 12);
 
-function checkTargetBlockedByDefense(targetPlayer, sourceActorName, effectLabel, onProceed) {
-    if (!targetPlayer || targetPlayer.bankrupted) {
-        onProceed();
-        return;
-    }
+        this.add.text(size / 2, size / 2 - 16, 'CHAOS MARBLE', {
+            fontFamily: 'Jua',
+            fontSize: '36px',
+            color: '#16a085'
+        }).setOrigin(0.5);
 
-    if (targetPlayer.barrierCount > 0) {
-        targetPlayer.barrierCount -= 1;
-        playSfx('playShieldBlock');
-        renderSidePanels(gamePlayers);
-        openTileModal({
-            title: '🛡️ 빛의 결계 발동!',
-            desc: `${targetPlayer.name}님의 [빛의 결계]가 ${sourceActorName}의 [${effectLabel}] 효과를 막아냈습니다!\n(남은 결계 방어 횟수: ${targetPlayer.barrierCount}회)`,
-            actions: [{ label: '확인', variant: 'primary', onClick: () => advanceTurn(false) }]
-        });
-        return;
-    }
+        this.add.text(size / 2, size / 2 + 18, '도파민 폭발 파티 보드게임', {
+            fontFamily: 'Jua',
+            fontSize: '18px',
+            color: '#566573'
+        }).setOrigin(0.5);
 
-    const shieldIdx = targetPlayer.holds.findIndex((h) => h.id === 's_shield');
-    if (shieldIdx >= 0) {
-        openTileModal({
-            title: '🛡️ 방어막 사용 여부',
-            desc: `${sourceActorName}님이 [${effectLabel}] 효과를 사용했습니다.\n${targetPlayer.name}님의 보유 카드 [방어막]을 사용해 무효화할까요?`,
-            actions: [
-                {
-                    label: '방어막 사용 (무효화)',
-                    variant: 'primary',
-                    onClick: () => {
-                        targetPlayer.holds.splice(shieldIdx, 1);
-                        playSfx('playShieldBlock');
-                        renderSidePanels(gamePlayers);
-                        openTileModal({
-                            title: '🛡️ 방어 성공!',
-                            desc: `${targetPlayer.name}님이 [방어막]으로 [${effectLabel}] 효과를 무효화했습니다!`,
-                            actions: [{ label: '확인', variant: 'primary', onClick: () => advanceTurn(false) }]
-                        });
-                    }
-                },
-                {
-                    label: '사용 안 함',
-                    variant: 'secondary',
-                    onClick: () => onProceed()
-                }
-            ]
-        });
-        return;
-    }
+        this.tiles32 = buildOuterTiles32();
 
-    onProceed();
-}
+        this.tiles32.forEach((tile) => {
+            const pos = this.toPixel(tile.x, tile.y);
+            const isCorner = tile.type === 'corner';
+            const isAugment = tile.type === 'augment';
+            const isProperty = tile.type === 'property';
 
-function sendPlayerToJail(targetPlayer, reasonText, afterJailCallback) {
-    if (!targetPlayer || targetPlayer.bankrupted) {
-        if (afterJailCallback) afterJailCallback();
-        return;
-    }
-
-    if (targetPlayer.barrierCount > 0) {
-        targetPlayer.barrierCount -= 1;
-        playSfx('playShieldBlock');
-        renderSidePanels(gamePlayers);
-        openTileModal({
-            title: '🛡️ 빛의 결계로 감옥 면제!',
-            desc: `${targetPlayer.name}님의 [빛의 결계]가 감옥 이동을 막아냈습니다! (남은 결계 ${targetPlayer.barrierCount}회)`,
-            actions: [{ label: '확인', variant: 'primary', onClick: () => { if (afterJailCallback) afterJailCallback(); } }]
-        });
-        return;
-    }
-
-    const jailTileIndex = activeBoardScene.tiles32.findIndex((t) => t.cornerKey === 'jail');
-    targetPlayer.jailTurns = 3;
-    playSfx('playJailAlarm');
-    renderSidePanels(gamePlayers);
-
-    activeBoardScene.teleportPlayerToTile(targetPlayer, jailTileIndex, {
-        grantLapSalary: false,
-        onComplete: () => {
-            openTileModal({
-                title: '⛓️ 감옥 수감!',
-                desc: `${reasonText}\n${targetPlayer.name}님이 감옥으로 이동하여 최대 3턴 동안 갇힙니다. (주사위 더블 시 즉시 탈출)`,
-                actions: [{ label: '확인', variant: 'primary', onClick: () => { if (afterJailCallback) afterJailCallback(); } }]
-            });
-        }
-    });
-}
-
-function onPlayerReleasedFromJail(player, doneCallback) {
-    if (player.jailRelayLeft > 0) {
-        const relayRemaining = player.jailRelayLeft - 1;
-        player.jailRelayLeft = 0;
-
-        if (relayRemaining > 0) {
-            const alive = getAlivePlayers();
-            const curAliveIdx = alive.findIndex((p) => p.id === player.id);
-            const nextTarget = alive[(curAliveIdx + 1) % alive.length];
-            if (nextTarget && nextTarget.id !== player.id) {
-                nextTarget.jailRelayLeft = relayRemaining;
-                sendPlayerToJail(
-                    nextTarget,
-                    `🔗 [감옥 릴레이] 전이! ${player.name}님이 탈출하면서 다음 순서인 ${nextTarget.name}님이 감옥으로 끌려갑니다! (남은 릴레이 ${relayRemaining}명)`,
-                    doneCallback
-                );
+            if (isAugment) {
+                renderShinyAugmentTile(this, tile, pos, this.cellSize);
                 return;
             }
-        }
+
+            const g = this.add.graphics();
+            g.fillStyle(tile.color, 1);
+            g.fillRoundedRect(pos.left + 1.5, pos.top + 1.5, this.cellSize - 3, this.cellSize - 3, isCorner ? 9 : 6);
+            g.lineStyle(isCorner ? 3.2 : isProperty ? 2.2 : 1.6, tile.border, 1);
+            g.strokeRoundedRect(pos.left + 1.5, pos.top + 1.5, this.cellSize - 3, this.cellSize - 3, isCorner ? 9 : 6);
+
+            if (isCorner) {
+                if (tile.cornerKey === 'start') {
+                    this.add.text(pos.centerX, pos.centerY - 5, tile.label, {
+                        fontFamily: 'Jua',
+                        fontSize: '20px',
+                        color: '#ffffff',
+                        align: 'center',
+                        stroke: '#2c3e50',
+                        strokeThickness: 3.5
+                    }).setOrigin(0.5);
+
+                    drawStartLeftArrow(this, pos.centerX, pos.top + this.cellSize * 0.77, this.cellSize);
+                } else {
+                    drawCornerGraphic(this, tile.cornerKey, pos.centerX, pos.top + this.cellSize * 0.42, this.cellSize);
+
+                    const labelColor = tile.cornerKey === 'roulette' ? '#ffffff' : '#2c3e50';
+                    const strokeColor = tile.cornerKey === 'roulette' ? '#2c3e50' : '#ffffff';
+
+                    this.add.text(pos.centerX, pos.top + this.cellSize * 0.82, tile.label, {
+                        fontFamily: 'Jua',
+                        fontSize: '10.5px',
+                        color: labelColor,
+                        align: 'center',
+                        stroke: strokeColor,
+                        strokeThickness: 2
+                    }).setOrigin(0.5);
+                }
+            }
+        });
+
+        this.carpetLayer = this.add.layer();
+        this.carpetLayer.setDepth(15);
+        this.rebuildRedCarpets();
+
+        this.landmarkLayer = this.add.layer();
+        this.landmarkLayer.setDepth(20);
+
+        this.propertyDynamicLayer = this.add.layer();
+        this.propertyDynamicLayer.setDepth(24);
+        this.rebuildPropertyVisuals();
+
+        this.pawnLayer = this.add.layer();
+        this.pawnLayer.setDepth(30);
+        this.rebuildPawns();
     }
-    if (doneCallback) doneCallback();
 }
 
-function pickRandomAugments(tier, count = 2, excludeIds = []) {
-    const pool = (AUGMENT_POOL[tier] || AUGMENT_POOL.silver).filter((item) => {
-        if (excludeIds.includes(item.id)) return false;
-        if (item.id === 'p_miracle' && miracleSelectedInGame) return false;
+function sendPlayerToJail(targetPlayer) {
+    if (!targetPlayer || targetPlayer.bankrupted) return;
+    const jailIdx = activeBoardScene.tiles32.findIndex((t) => t.cornerKey === 'jail');
+    targetPlayer.jailTurns = 2;
+    targetPlayer.pendingDoor = false;
+    playSfx('playJailAlarm');
+    if (jailIdx >= 0) {
+        activeBoardScene.teleportPlayerToTile(targetPlayer, jailIdx, { grantLapSalary: false });
+    }
+}
+
+function tryBlockNegativeEffect(targetPlayer, attackerName, effectLabel) {
+    if (!targetPlayer || targetPlayer.bankrupted) return null;
+    if (targetPlayer.barrierCount > 0) {
+        targetPlayer.barrierCount -= 1;
+        renderSidePanels(gamePlayers);
+        if (activeBoardScene) activeBoardScene.rebuildPawns();
+        return `${targetPlayer.name}님의 [빛의 결계]가 ${attackerName}의 [${effectLabel}] 효과를 막아냈습니다! (남은 결계 ${targetPlayer.barrierCount}회)`;
+    }
+    const shieldIdx = targetPlayer.holds.findIndex((h) => h.id === 's_shield');
+    if (shieldIdx >= 0) {
+        targetPlayer.holds.splice(shieldIdx, 1);
+        renderSidePanels(gamePlayers);
+        return `${targetPlayer.name}님의 [방어막] 카드가 발동해 ${attackerName}의 [${effectLabel}] 효과를 무효화했습니다!`;
+    }
+    return null;
+}
+
+function isMiracleAvailableInPool() {
+    if (miracleSelectedInGame) return false;
+    const alreadyHeld = gamePlayers.some((p) => !p.bankrupted && p.holds.some((h) => h.id === 'p_miracle'));
+    return !alreadyHeld;
+}
+
+function pickWeightedAugment(candidates) {
+    const totalWeight = candidates.reduce((acc, item) => acc + (item.weight ?? 1), 0);
+    let r = Math.random() * totalWeight;
+    for (const item of candidates) {
+        r -= (item.weight ?? 1);
+        if (r <= 0) return { ...item };
+    }
+    return { ...candidates[candidates.length - 1] };
+}
+
+function drawTwoAugments(player, tier, excludeIds = []) {
+    const pool = AUGMENT_POOL[tier] || AUGMENT_POOL.silver;
+    const equippedPassiveIds = new Set(player.passives.map((p) => p.id));
+    const miracleBlocked = !isMiracleAvailableInPool();
+
+    let candidates = pool.filter((a) => {
+        if (excludeIds.includes(a.id)) return false;
+        if (a.kind === 'passive' && equippedPassiveIds.has(a.id)) return false;
+        if (a.id === 'p_miracle' && miracleBlocked) return false;
         return true;
     });
 
-    const available = [...pool];
-    const picked = [];
-
-    while (picked.length < count && available.length > 0) {
-        const totalWeight = available.reduce((sum, item) => sum + (item.weight ?? 1), 0);
-        let r = Math.random() * totalWeight;
-        let chosenIdx = available.length - 1;
-
-        for (let i = 0; i < available.length; i++) {
-            r -= (available[i].weight ?? 1);
-            if (r <= 0) {
-                chosenIdx = i;
-                break;
-            }
-        }
-
-        const [chosen] = available.splice(chosenIdx, 1);
-        picked.push({ ...chosen });
+    if (candidates.length < 2) {
+        candidates = pool.filter((a) => {
+            if (a.kind === 'passive' && equippedPassiveIds.has(a.id)) return false;
+            if (a.id === 'p_miracle' && miracleBlocked) return false;
+            return true;
+        });
     }
 
+    const picked = [];
+    const working = [...candidates];
+    while (picked.length < 2 && working.length > 0) {
+        const chosen = pickWeightedAugment(working);
+        picked.push(chosen);
+        const idx = working.findIndex((w) => w.id === chosen.id);
+        if (idx >= 0) working.splice(idx, 1);
+    }
     return picked;
 }
 
-function openAugmentSelectionModal(player, tier, extraTurn, rerollsLeft = 2) {
-    const choices = pickRandomAugments(tier, 2);
-    const hasRerollCard = player.holds.some((h) => h.id === 's_reroll');
-    const canReroll = hasRerollCard && rerollsLeft > 0;
+function openAugmentSelectionModal(player, tier, onDone, rerollsLeft = null) {
+    const rerollIdx = player.holds.findIndex((h) => h.id === 's_reroll');
+    const availableRerolls = rerollsLeft !== null
+        ? rerollsLeft
+        : (rerollIdx >= 0 ? 2 : 0);
 
-    const mappedChoices = choices.map((aug) => ({
-        ...aug,
-        onSelect: (selected) => {
-            closeTileModal();
-            applyChosenAugment(player, selected, extraTurn);
-        }
-    }));
+    const choices = drawTwoAugments(player, tier);
 
     const actions = [];
-    if (canReroll) {
+    if (availableRerolls > 0) {
         actions.push({
-            label: `🔄 증강 리롤 (${rerollsLeft}회 남음)`,
+            label: `증강 리롤 (${availableRerolls}회 남음)`,
             variant: 'warning',
             onClick: () => {
-                if (rerollsLeft === 2) {
-                    const idx = player.holds.findIndex((h) => h.id === 's_reroll');
-                    if (idx >= 0) player.holds.splice(idx, 1);
+                if (rerollsLeft === null && rerollIdx >= 0) {
+                    player.holds.splice(rerollIdx, 1);
                     renderSidePanels(gamePlayers);
                 }
-                openAugmentSelectionModal(player, tier, extraTurn, rerollsLeft - 1);
+                openAugmentSelectionModal(player, tier, onDone, availableRerolls - 1);
             }
         });
     }
 
     openTileModal({
         title: `✨ ${AUGMENT_TIER_LABEL[tier]} 증강 선택`,
-        desc: `${player.name}님, 아래 2가지 증강 중 하나를 선택하세요.\n(패시브 최대 ${MAX_PASSIVES}개 · 보유 카드 최대 ${MAX_HOLDS}개)`,
-        augChoices: mappedChoices,
+        desc: `${player.name}님, 두 가지 ${AUGMENT_TIER_LABEL[tier]} 증강 중 하나를 선택하세요.`,
+        augChoices: choices.map((aug) => ({
+            ...aug,
+            onSelect: (chosenAug) => {
+                closeTileModal();
+                applyChosenAugment(player, chosenAug, onDone);
+            }
+        })),
         actions
     });
 }
 
-function applyChosenAugment(player, aug, extraTurn) {
+function applyChosenAugment(player, aug, onDone) {
     if (aug.id === 'p_miracle') {
         miracleSelectedInGame = true;
     }
 
     if (aug.kind === 'instant') {
-        executeInstantAugment(player, aug, extraTurn);
+        executeInstantAugment(player, aug, onDone);
         return;
     }
 
@@ -1558,40 +1721,15 @@ function applyChosenAugment(player, aug, extraTurn) {
         if (player.passives.length < MAX_PASSIVES) {
             player.passives.push(aug);
             renderSidePanels(gamePlayers);
+            if (activeBoardScene) activeBoardScene.rebuildPropertyVisuals();
             openTileModal({
                 title: `🛡️ 패시브 장착: ${aug.name}`,
-                desc: `${aug.desc}`,
-                actions: [{ label: '확인', variant: 'primary', onClick: () => advanceTurn(extraTurn) }]
+                desc: `[${aug.name}] 패시브가 슬롯에 등록되었습니다. (${player.passives.length}/${MAX_PASSIVES})`,
+                actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
             });
-            return;
+        } else {
+            openSlotOverflowModal(player, 'passive', aug, onDone);
         }
-
-        const replaceChoices = player.passives.map((existing, idx) => ({
-            ...existing,
-            onSelect: () => {
-                closeTileModal();
-                player.passives[idx] = aug;
-                renderSidePanels(gamePlayers);
-                openTileModal({
-                    title: `🔄 패시브 교체 완료`,
-                    desc: `[${existing.name}] 대신 [${aug.name}] 패시브를 장착했습니다!`,
-                    actions: [{ label: '확인', variant: 'primary', onClick: () => advanceTurn(extraTurn) }]
-                });
-            }
-        }));
-
-        openTileModal({
-            title: `⚠️ 패시브 슬롯 가득 참 (${MAX_PASSIVES}/${MAX_PASSIVES})`,
-            desc: `새 패시브 [${aug.name}]을(를) 장착하려면 교체할 기존 패시브를 선택하세요.`,
-            augChoices: replaceChoices,
-            actions: [
-                {
-                    label: '새 패시브 포기',
-                    variant: 'secondary',
-                    onClick: () => advanceTurn(extraTurn)
-                }
-            ]
-        });
         return;
     }
 
@@ -1601,1076 +1739,1169 @@ function applyChosenAugment(player, aug, extraTurn) {
             renderSidePanels(gamePlayers);
             openTileModal({
                 title: `🃏 보유 카드 획득: ${aug.name}`,
-                desc: `${aug.desc}\n(우측 보유 카드 목록에서 원할 때 사용할 수 있습니다.)`,
-                actions: [{ label: '확인', variant: 'primary', onClick: () => advanceTurn(extraTurn) }]
+                desc: `[${aug.name}] 카드가 보관함에 추가되었습니다. (${player.holds.length}/${MAX_HOLDS})`,
+                actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
             });
-            return;
+        } else {
+            openSlotOverflowModal(player, 'hold', aug, onDone);
         }
-
-        const replaceChoices = player.holds.map((existing, idx) => ({
-            ...existing,
-            onSelect: () => {
-                closeTileModal();
-                player.holds[idx] = aug;
-                renderSidePanels(gamePlayers);
-                openTileModal({
-                    title: `🔄 보유 카드 교체 완료`,
-                    desc: `[${existing.name}] 대신 [${aug.name}] 카드를 보관했습니다!`,
-                    actions: [{ label: '확인', variant: 'primary', onClick: () => advanceTurn(extraTurn) }]
-                });
-            }
-        }));
-
-        openTileModal({
-            title: `⚠️ 보유 카드 슬롯 가득 참 (${MAX_HOLDS}/${MAX_HOLDS})`,
-            desc: `새 카드 [${aug.name}]을(를) 보관하려면 버릴 카드를 선택하세요.`,
-            augChoices: replaceChoices,
-            actions: [
-                {
-                    label: '새 카드 포기',
-                    variant: 'secondary',
-                    onClick: () => advanceTurn(extraTurn)
-                }
-            ]
-        });
     }
 }
 
-function executeInstantAugment(player, aug, extraTurn) {
-    const others = getAlivePlayers().filter((p) => p.id !== player.id);
+function openSlotOverflowModal(player, slotType, newAug, onDone) {
+    const list = slotType === 'passive' ? player.passives : player.holds;
+    const label = slotType === 'passive' ? '패시브(최대 2개)' : '보유 카드(최대 4개)';
 
-    if (aug.id === 's_relief') {
-        player.money += 60;
-        playSfx('playSalary');
-        renderSidePanels(gamePlayers);
-        openTileModal({
-            title: '💰 재난 지원금',
-            desc: `${player.name}님이 즉시 60만 원을 획득했습니다!`,
-            actions: [{ label: '확인', variant: 'primary', onClick: () => advanceTurn(extraTurn) }]
-        });
-        return;
-    }
+    const actions = list.map((existing, idx) => ({
+        label: `버리기: ${existing.name}`,
+        variant: 'danger',
+        onClick: () => {
+            list.splice(idx, 1, newAug);
+            renderSidePanels(gamePlayers);
+            if (activeBoardScene) activeBoardScene.rebuildPropertyVisuals();
+            openTileModal({
+                title: '🔄 증강 교체 완료',
+                desc: `[${existing.name}]을(를) 버리고 [${newAug.name}]을(를) 장착했습니다.`,
+                actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
+            });
+        }
+    }));
 
-    if (aug.id === 's_pickpocket') {
-        let stolenTotal = 0;
-        const notes = [];
+    actions.push({
+        label: `선택한 [${newAug.name}] 포기`,
+        variant: 'secondary',
+        onClick: onDone
+    });
 
-        others.forEach((opp) => {
-            if (opp.barrierCount > 0) {
-                opp.barrierCount -= 1;
-                playSfx('playShieldBlock');
-                notes.push(`${opp.name}(결계 방어)`);
-                return;
-            }
-            const amount = Math.min(20, opp.money);
-            opp.money -= amount;
-            stolenTotal += amount;
-            const bankResult = evaluateBankruptcyOrMiracle(opp);
-            if (bankResult.note) notes.push(bankResult.note.trim());
-        });
+    openTileModal({
+        title: `⚠️ ${label} 슬롯 가득 참`,
+        desc: `이미 ${label}가 가득 찼습니다.\n기존 증강 하나를 버리고 [${newAug.name}]을(를) 가져오거나, 선택한 증강을 포기하세요.`,
+        actions
+    });
+}
 
-        player.money += stolenTotal;
-        playSfx('playCoinPay');
-        renderSidePanels(gamePlayers);
-        const extraNote = notes.length > 0 ? `\n${notes.join('\n')}` : '';
-        openTileModal({
-            title: '🕵️ 소매치기 성공!',
-            desc: `상대 플레이어들에게서 총 ${stolenTotal}만 원을 훔쳐왔습니다!${extraNote}`,
-            actions: [{ label: '확인', variant: 'primary', onClick: () => advanceTurn(extraTurn) }]
-        });
-        return;
-    }
+function executeInstantAugment(player, aug, onDone) {
+    const opponents = getAlivePlayers().filter((p) => p.id !== player.id);
 
-    if (aug.id === 's_doraemon') {
-        const doorIdx = activeBoardScene.tiles32.findIndex((t) => t.cornerKey === 'door');
-        activeBoardScene.teleportPlayerToTile(player, doorIdx, {
-            grantLapSalary: false,
-            onComplete: () => {
+    switch (aug.id) {
+        case 's_relief': {
+            player.money += 60;
+            playSfx('playCoinGain');
+            renderSidePanels(gamePlayers);
+            openTileModal({
+                title: '💰 재난 지원금 발동!',
+                desc: `${player.name}님이 즉시 60만 원을 획득했습니다.`,
+                actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
+            });
+            return;
+        }
+
+        case 's_pickpocket': {
+            let totalStolen = 0;
+            const logs = [];
+            opponents.forEach((opp) => {
+                const blocked = tryBlockNegativeEffect(opp, player.name, '소매치기');
+                if (blocked) {
+                    logs.push(blocked);
+                } else {
+                    const amt = Math.min(opp.money, 20);
+                    opp.money -= amt;
+                    totalStolen += amt;
+                    logs.push(`${opp.name}에게서 ${amt}만 원 강탈`);
+                    const bankRes = evaluateBankruptcyOrMiracle(opp);
+                    if (bankRes.note) logs.push(bankRes.note.trim());
+                }
+            });
+            player.money += totalStolen;
+            if (totalStolen > 0) playSfx('playCoinGain');
+            renderSidePanels(gamePlayers);
+            openTileModal({
+                title: '🥷 소매치기 발동!',
+                desc: `총 ${totalStolen}만 원을 훔쳐왔습니다.\n${logs.join('\n')}`,
+                actions: [{ label: '확인', variant: 'primary', onClick: () => { if (!checkWinnerIfSingleSurvivor()) onDone(); } }]
+            });
+            return;
+        }
+
+        case 's_doraemon': {
+            const doorIdx = activeBoardScene.tiles32.findIndex((t) => t.cornerKey === 'door');
+            activeBoardScene.teleportPlayerToTile(player, doorIdx, { grantLapSalary: true }, () => {
                 player.pendingDoor = true;
                 renderSidePanels(gamePlayers);
                 openTileModal({
-                    title: '🚪 도라에몽!',
-                    desc: `${player.name}님이 즉시 어디로든 문 칸으로 이동했습니다!\n다음 턴에 원하는 칸으로 바로 이동할 수 있습니다.`,
-                    actions: [{ label: '확인', variant: 'primary', onClick: () => advanceTurn(extraTurn) }]
+                    title: '🚪 도라에몽! 발동!',
+                    desc: `${player.name}님이 즉시 어디로든 문으로 이동했습니다.\n다음 본인 턴에 원하는 칸으로 이동할 수 있습니다.`,
+                    actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
                 });
-            }
-        });
-        return;
-    }
-
-    if (aug.id === 's_arrest') {
-        if (others.length === 0) {
-            advanceTurn(extraTurn);
-            return;
-        }
-        openTileModal({
-            title: '🚔 체포 대상 선택',
-            desc: '감옥으로 보낼 상대 플레이어 1명을 선택하세요.',
-            actions: others.map((target) => ({
-                label: `${target.order}순서 (${target.name})`,
-                variant: 'danger',
-                onClick: () => {
-                    checkTargetBlockedByDefense(target, player.name, '체포', () => {
-                        sendPlayerToJail(target, `${player.name}님이 [체포] 증강을 사용했습니다!`, () => advanceTurn(extraTurn));
-                    });
-                }
-            }))
-        });
-        return;
-    }
-
-    if (aug.id === 'g_roulette') {
-        openTileModal({
-            title: '🎡 룰렛 티켓 발동!',
-            desc: `${player.name}님이 [룰렛 티켓]을 사용하여 즉시 카오스 룰렛을 1회 발동합니다!`,
-            actions: [{
-                label: '카오스 룰렛 결과 확인',
-                variant: 'primary',
-                onClick: () => triggerChaosRoulette(player, extraTurn)
-            }]
-        });
-        return;
-    }
-
-    if (aug.id === 'g_summon') {
-        const bestProp = getMostExpensiveOwnedProperty(player);
-        if (!bestProp || others.length === 0) {
-            openTileModal({
-                title: '📣 강제 소환 불발',
-                desc: '소유 중인 땅이나 소환할 상대가 없어 효과가 불발되었습니다.',
-                actions: [{ label: '확인', variant: 'secondary', onClick: () => advanceTurn(extraTurn) }]
             });
             return;
         }
-        openTileModal({
-            title: `📣 강제 소환 (${bestProp.city})`,
-            desc: `내 가장 비싼 땅 [${bestProp.city}]으로 강제 소환할 상대를 선택하세요.`,
-            actions: others.map((target) => ({
-                label: `${target.order}순서 (${target.name})`,
-                variant: 'danger',
-                onClick: () => {
-                    checkTargetBlockedByDefense(target, player.name, '강제 소환', () => {
-                        activeBoardScene.teleportPlayerToTile(target, bestProp.index, {
-                            grantLapSalary: false,
-                            onComplete: () => {
-                                handleTileArrival(target, bestProp, false, () => advanceTurn(extraTurn));
-                            }
-                        });
-                    });
-                }
-            }))
-        });
-        return;
-    }
 
-    if (aug.id === 'g_red_btn') {
-        const oppProps = activeBoardScene.tiles32.filter((t) => {
-            if (t.type !== 'property' || !t.ownerId || t.ownerId === player.id) return false;
-            const owner = getPlayerById(t.ownerId);
-            return owner && !owner.bankrupted;
-        });
-        if (oppProps.length === 0) {
+        case 's_arrest': {
             openTileModal({
-                title: '🚨 레드 버튼 불발',
-                desc: '상대방이 소유한 땅이 없어 레드 버튼이 불발되었습니다.',
-                actions: [{ label: '확인', variant: 'secondary', onClick: () => advanceTurn(extraTurn) }]
-            });
-            return;
-        }
-        openTileModal({
-            title: '🚨 레드 버튼 · 강제 매각할 땅 선택',
-            desc: '초기화(강제 매각)할 상대방의 땅 1개를 선택하세요.',
-            doorTiles: oppProps.map((t) => ({
-                ...t,
-                onSelect: (chosenTile) => {
-                    closeTileModal();
-                    const victim = getPlayerById(chosenTile.ownerId);
-                    checkTargetBlockedByDefense(victim, player.name, '레드 버튼', () => {
-                        chosenTile.ownerId = null;
-                        chosenTile.ownerColorPhaser = null;
-                        chosenTile.color = chosenTile.baseColor;
-                        chosenTile.border = chosenTile.baseBorder;
-                        chosenTile.festivalMult = 1;
-                        activeBoardScene.rebuildPropertyVisuals();
+                title: '🚔 체포 대상 선택',
+                desc: '감옥으로 보낼 상대 플레이어 1명을 선택하세요.',
+                actions: opponents.map((opp) => ({
+                    label: `${opp.name} 체포`,
+                    variant: 'danger',
+                    onClick: () => {
+                        const blocked = tryBlockNegativeEffect(opp, player.name, '체포');
+                        if (blocked) {
+                            openTileModal({
+                                title: '🛡️ 방어 성공!',
+                                desc: blocked,
+                                actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
+                            });
+                            return;
+                        }
+                        sendPlayerToJail(opp);
+                        renderSidePanels(gamePlayers);
                         openTileModal({
-                            title: '💥 강제 매각 완료!',
-                            desc: `${victim.name} 소유의 [${chosenTile.city}] 땅이 강제 매각되어 빈 땅이 되었습니다!`,
-                            actions: [{ label: '확인', variant: 'primary', onClick: () => advanceTurn(extraTurn) }]
+                            title: '🔒 체포 완료!',
+                            desc: `${opp.name}님이 감옥으로 이송되었습니다.`,
+                            actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
                         });
-                    });
-                }
-            }))
-        });
-        return;
-    }
-
-    if (aug.id === 'p_jail_relay') {
-        if (others.length === 0) {
-            advanceTurn(extraTurn);
-            return;
-        }
-        openTileModal({
-            title: '⛓️ 감옥 릴레이 시작 대상 선택',
-            desc: `첫 번째로 감옥에 보낼 상대를 선택하세요.\n(탈출 시 다음 순서 상대가 이어서 수감되며 모든 상대가 1회씩 갇히면 종료됩니다.)`,
-            actions: others.map((target) => ({
-                label: `${target.order}순서 (${target.name})`,
-                variant: 'danger',
-                onClick: () => {
-                    checkTargetBlockedByDefense(target, player.name, '감옥 릴레이', () => {
-                        target.jailRelayLeft = others.length;
-                        sendPlayerToJail(target, `${player.name}님이 [감옥 릴레이]를 발동했습니다!`, () => advanceTurn(extraTurn));
-                    });
-                }
-            }))
-        });
-        return;
-    }
-
-    if (aug.id === 'p_transfer_magic') {
-        const bestProp = getMostExpensiveOwnedProperty(player);
-        if (!bestProp || others.length === 0) {
-            openTileModal({
-                title: '🌀 전이 마법 불발',
-                desc: '소유 중인 땅이 없어 전이 마법이 불발되었습니다.',
-                actions: [{ label: '확인', variant: 'secondary', onClick: () => advanceTurn(extraTurn) }]
+                    }
+                }))
             });
             return;
         }
 
-        const affected = [];
-        const blocked = [];
-        others.forEach((opp) => {
-            if (opp.barrierCount > 0) {
-                opp.barrierCount -= 1;
-                playSfx('playShieldBlock');
-                blocked.push(opp.name);
-            } else {
-                affected.push(opp);
-            }
-        });
+        case 'g_roulette': {
+            openTileModal({
+                title: '🎰 룰렛 티켓 발동!',
+                desc: '카오스 룰렛을 1회 발동합니다. (룰렛 세부 효과는 추후 완성 예정)',
+                actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
+            });
+            return;
+        }
 
-        if (affected.length === 0) {
+        case 'g_summon': {
+            const bestProp = getMostExpensiveOwnedProperty(player);
+            if (!bestProp) {
+                player.money += 80;
+                playSfx('playCoinGain');
+                renderSidePanels(gamePlayers);
+                openTileModal({
+                    title: '📣 강제 소환 (대체 보상)',
+                    desc: `${player.name}님이 소유한 땅이 없어 대신 80만 원을 획득했습니다.`,
+                    actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
+                });
+                return;
+            }
+
+            openTileModal({
+                title: `📣 강제 소환 → [${bestProp.city}]`,
+                desc: `내 소유 최고가 땅 [${bestProp.city}]로 소환할 상대를 선택하세요.`,
+                actions: opponents.map((opp) => ({
+                    label: `${opp.name} 소환`,
+                    variant: 'danger',
+                    onClick: () => {
+                        const blocked = tryBlockNegativeEffect(opp, player.name, '강제 소환');
+                        if (blocked) {
+                            openTileModal({
+                                title: '🛡️ 방어 성공!',
+                                desc: blocked,
+                                actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
+                            });
+                            return;
+                        }
+                        activeBoardScene.teleportPlayerToTile(opp, bestProp.index, { grantLapSalary: false }, () => {
+                            const toll = calculatePropertyToll(bestProp, player);
+                            const paid = Math.min(opp.money, toll);
+                            opp.money -= paid;
+                            player.money += paid;
+                            if (paid > 0) playSfx('playTollPay');
+                            const bankRes = evaluateBankruptcyOrMiracle(opp);
+                            renderSidePanels(gamePlayers);
+                            openTileModal({
+                                title: '💸 강제 소환 & 통행료 징수!',
+                                desc: `${opp.name}님이 [${bestProp.city}]로 소환되어 통행료 ${paid}만 원을 지불했습니다!${bankRes.note}`,
+                                actions: [{ label: '확인', variant: 'primary', onClick: () => { if (!checkWinnerIfSingleSurvivor()) onDone(); } }]
+                            });
+                        });
+                    }
+                }))
+            });
+            return;
+        }
+
+        case 'g_red_btn': {
+            const oppProps = activeBoardScene.tiles32.filter((t) => {
+                if (t.type !== 'property' || !t.ownerId || t.ownerId === player.id) return false;
+                const owner = getPlayerById(t.ownerId);
+                return owner && !owner.bankrupted;
+            });
+            if (oppProps.length === 0) {
+                player.money += 80;
+                playSfx('playCoinGain');
+                renderSidePanels(gamePlayers);
+                openTileModal({
+                    title: '🚨 레드 버튼 (대체 보상)',
+                    desc: '상대방이 소유한 땅이 없어 대신 80만 원을 획득했습니다.',
+                    actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
+                });
+                return;
+            }
+
+            openTileModal({
+                title: '🚨 레드 버튼 · 강제 매각',
+                desc: '강제로 매각(소유권 초기화)할 상대 땅을 선택하세요.',
+                doorTiles: oppProps.map((prop) => {
+                    const owner = getPlayerById(prop.ownerId);
+                    return {
+                        ...prop,
+                        label: `${prop.city} (${owner ? owner.name : '상대'})`,
+                        onSelect: (chosenProp) => {
+                            closeTileModal();
+                            const ownerObj = getPlayerById(chosenProp.ownerId);
+                            const blocked = ownerObj ? tryBlockNegativeEffect(ownerObj, player.name, '레드 버튼') : null;
+                            if (blocked) {
+                                openTileModal({
+                                    title: '🛡️ 방어 성공!',
+                                    desc: blocked,
+                                    actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
+                                });
+                                return;
+                            }
+                            chosenProp.ownerId = null;
+                            chosenProp.ownerColorPhaser = null;
+                            chosenProp.color = chosenProp.baseColor;
+                            chosenProp.border = chosenProp.baseBorder;
+                            chosenProp.festivalMult = 1;
+                            playSfx('playTollPay');
+                            activeBoardScene.rebuildPropertyVisuals();
+                            renderSidePanels(gamePlayers);
+                            openTileModal({
+                                title: '💥 강제 매각 완료!',
+                                desc: `[${chosenProp.city}]의 소유권이 초기화되어 빈 땅이 되었습니다.`,
+                                actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
+                            });
+                        }
+                    };
+                })
+            });
+            return;
+        }
+
+        case 'p_jail_relay': {
+            openTileModal({
+                title: '⛓️ 감옥 릴레이 시작',
+                desc: '첫 번째로 감옥에 보낼 상대를 선택하세요.\n탈출할 때마다 다음 순서 플레이어가 연쇄로 감옥에 갇힙니다.',
+                actions: opponents.map((opp) => ({
+                    label: `${opp.name} 수감`,
+                    variant: 'danger',
+                    onClick: () => {
+                        const blocked = tryBlockNegativeEffect(opp, player.name, '감옥 릴레이');
+                        if (blocked) {
+                            openTileModal({
+                                title: '🛡️ 방어 성공!',
+                                desc: blocked,
+                                actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
+                            });
+                            return;
+                        }
+                        opp.jailRelayLeft = Math.max(0, opponents.length - 1);
+                        sendPlayerToJail(opp);
+                        renderSidePanels(gamePlayers);
+                        openTileModal({
+                            title: '⛓️ 감옥 릴레이 발동!',
+                            desc: `${opp.name}님이 감옥에 갇혔습니다! 탈출 시 다음 순서 플레이어가 연쇄 수감됩니다.`,
+                            actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
+                        });
+                    }
+                }))
+            });
+            return;
+        }
+
+        case 'p_transfer_magic': {
+            const bestProp = getMostExpensiveOwnedProperty(player);
+            if (!bestProp) {
+                player.money += 150;
+                playSfx('playCoinGain');
+                renderSidePanels(gamePlayers);
+                openTileModal({
+                    title: '🌀 전이 마법 (대체 보상)',
+                    desc: `${player.name}님이 소유한 땅이 없어 전이 마법 대신 150만 원을 획득했습니다.`,
+                    actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
+                });
+                return;
+            }
+
+            const logs = [];
+            const toll = calculatePropertyToll(bestProp, player);
+
+            opponents.forEach((opp) => {
+                const blocked = tryBlockNegativeEffect(opp, player.name, '전이 마법');
+                if (blocked) {
+                    logs.push(blocked);
+                    return;
+                }
+                activeBoardScene.teleportPlayerToTile(opp, bestProp.index, { grantLapSalary: false });
+                const paid = Math.min(opp.money, toll);
+                opp.money -= paid;
+                player.money += paid;
+                logs.push(`${opp.name} 소환 → 통행료 ${paid}만 원 징수`);
+                const bankRes = evaluateBankruptcyOrMiracle(opp);
+                if (bankRes.note) logs.push(bankRes.note.trim());
+            });
+
+            playSfx('playTollPay');
             renderSidePanels(gamePlayers);
             openTileModal({
-                title: '🛡️ 전이 마법 방어됨',
-                desc: '모든 상대가 빛의 결계로 전이 마법을 막아냈습니다!',
-                actions: [{ label: '확인', variant: 'primary', onClick: () => advanceTurn(extraTurn) }]
+                title: `🌀 전이 마법 발동! → [${bestProp.city}]`,
+                desc: `모든 상대 플레이어를 내 최고가 땅 [${bestProp.city}]로 강제 소환했습니다!\n\n${logs.join('\n')}`,
+                actions: [{ label: '확인', variant: 'primary', onClick: () => { if (!checkWinnerIfSingleSurvivor()) onDone(); } }]
             });
             return;
         }
 
-        let movedDone = 0;
-        affected.forEach((opp) => {
-            activeBoardScene.teleportPlayerToTile(opp, bestProp.index, {
-                grantLapSalary: false,
-                onComplete: () => {
-                    movedDone += 1;
-                    if (movedDone === affected.length) {
-                        const processNextVictim = (vIdx) => {
-                            if (vIdx >= affected.length) {
-                                advanceTurn(extraTurn);
-                                return;
-                            }
-                            const victim = affected[vIdx];
-                            if (victim.bankrupted) {
-                                processNextVictim(vIdx + 1);
-                                return;
-                            }
-                            handleTileArrival(victim, bestProp, false, () => processNextVictim(vIdx + 1));
-                        };
-                        processNextVictim(0);
-                    }
-                }
-            });
-        });
-        return;
+        default:
+            onDone();
     }
-
-    advanceTurn(extraTurn);
 }
 
 function useHoldAugment(holdIndex) {
     if (isBusy || isGameOver) return;
+    playSfx('playClick');
     const player = getCurrentTurnPlayer();
     const aug = player.holds[holdIndex];
     if (!aug) return;
 
-    if (aug.id === 's_bail') {
-        if (player.jailTurns <= 0) {
+    switch (aug.id) {
+        case 's_bail': {
+            if (player.jailTurns <= 0) {
+                openTileModal({
+                    title: '안내',
+                    desc: '감옥에 갇혀 있을 때만 사용할 수 있는 카드입니다.',
+                    actions: [{ label: '확인', variant: 'secondary' }]
+                });
+                return;
+            }
+            player.holds.splice(holdIndex, 1);
+            player.jailTurns = 0;
+            triggerJailRelayIfNeeded(player);
+            playSfx('playAugmentSelect');
+            renderSidePanels(gamePlayers);
             openTileModal({
-                title: '안내',
-                desc: '[보석금]은 감옥에 갇혀 있을 때만 사용할 수 있습니다.',
-                actions: [{ label: '확인', variant: 'secondary' }]
-            });
-            return;
-        }
-        player.holds.splice(holdIndex, 1);
-        player.jailTurns = 0;
-        playSfx('playShieldBlock');
-        renderSidePanels(gamePlayers);
-        isBusy = true;
-        onPlayerReleasedFromJail(player, () => {
-            isBusy = false;
-            openTileModal({
-                title: '🔓 보석금 사용 완료!',
-                desc: `${player.name}님이 감옥에서 즉시 탈출했습니다! 이제 주사위를 굴려주세요.`,
+                title: '🔓 보석금 사용!',
+                desc: `${player.name}님이 즉시 감옥에서 탈출했습니다! 이제 주사위를 굴릴 수 있습니다.`,
                 actions: [{ label: '확인', variant: 'primary' }]
             });
-        });
-        return;
-    }
-
-    if (aug.id === 'g_triple') {
-        if (player.jailTurns > 0 || player.pendingDoor) {
-            openTileModal({
-                title: '안내',
-                desc: '일반 주사위 굴림 차례에만 [트리플]을 사용할 수 있습니다.',
-                actions: [{ label: '확인', variant: 'secondary' }]
-            });
             return;
         }
-        player.holds.splice(holdIndex, 1);
-        player.nextRollTriple = true;
-        playSfx('playAugmentSelect');
-        renderSidePanels(gamePlayers);
-        openTileModal({
-            title: '🎲 트리플 준비 완료!',
-            desc: '이번 턴 주사위를 굴릴 때 주사위 3개를 동시에 던집니다!',
-            actions: [{ label: '확인', variant: 'primary' }]
-        });
-        return;
-    }
 
-    if (aug.id === 'g_double') {
-        if (player.jailTurns > 0 || player.pendingDoor) {
-            openTileModal({
-                title: '안내',
-                desc: '일반 주사위 굴림 차례에만 [확정 더블]을 사용할 수 있습니다.',
-                actions: [{ label: '확인', variant: 'secondary' }]
-            });
-            return;
-        }
-        player.holds.splice(holdIndex, 1);
-        player.nextRollDouble = true;
-        playSfx('playAugmentSelect');
-        renderSidePanels(gamePlayers);
-        openTileModal({
-            title: '✨ 확정 더블 준비 완료!',
-            desc: '이번 턴 주사위가 확정으로 더블이 나옵니다!',
-            actions: [{ label: '확인', variant: 'primary' }]
-        });
-        return;
-    }
-
-    if (aug.id === 'p_light_barrier') {
-        player.holds.splice(holdIndex, 1);
-        player.barrierCount += 2;
-        playSfx('playShieldBlock');
-        renderSidePanels(gamePlayers);
-        openTileModal({
-            title: '🌟 빛의 결계 소환!',
-            desc: `${player.name}님에게 모든 불리한 효과를 2회 무효화하는 결계가 활성화되었습니다!`,
-            actions: [{ label: '확인', variant: 'primary' }]
-        });
-        return;
-    }
-
-    if (aug.id === 'p_steal_land') {
-        const oppProps = activeBoardScene.tiles32.filter((t) => {
-            if (t.type !== 'property' || !t.ownerId || t.ownerId === player.id) return false;
-            const owner = getPlayerById(t.ownerId);
-            return owner && !owner.bankrupted;
-        });
-        if (oppProps.length === 0) {
-            openTileModal({
-                title: '안내',
-                desc: '뺏어올 수 있는 상대방 땅이 없습니다.',
-                actions: [{ label: '확인', variant: 'secondary' }]
-            });
-            return;
-        }
-        player.holds.splice(holdIndex, 1);
-        playSfx('playAugmentSelect');
-        renderSidePanels(gamePlayers);
-        isBusy = true;
-        openTileModal({
-            title: '🏴‍☠️ 니땅내땅 · 빼앗을 땅 선택',
-            desc: '비용 없이 내 소유로 만들 상대방의 땅 1개를 선택하세요.',
-            doorTiles: oppProps.map((t) => ({
-                ...t,
-                onSelect: (chosenTile) => {
-                    closeTileModal();
-                    const victim = getPlayerById(chosenTile.ownerId);
-                    checkTargetBlockedByDefense(victim, player.name, '니땅내땅', () => {
-                        chosenTile.ownerId = player.id;
-                        chosenTile.ownerColorPhaser = player.colorPhaser;
-                        activeBoardScene.rebuildPropertyVisuals();
-                        isBusy = false;
-                        openTileModal({
-                            title: '🎉 땅 강탈 성공!',
-                            desc: `${victim.name}님의 [${chosenTile.city}] 땅이 ${player.name}님의 소유가 되었습니다!`,
-                            actions: [{ label: '확인', variant: 'primary' }]
-                        });
-                    });
-                }
-            }))
-        });
-        return;
-    }
-
-    if (aug.id === 'p_miracle') {
-        openTileModal({
-            title: '🔥 구사일생 안내',
-            desc: '[구사일생]은 보유 중일 때 자금이 0 이하로 떨어져 파산할 위기가 오면 자동으로 발동하여 부활 코인 1개와 함께 50만 원을 들고 출발 지점에서 부활합니다!',
-            actions: [{ label: '확인', variant: 'primary' }]
-        });
-        return;
-    }
-
-    openTileModal({
-        title: `🃏 ${aug.name}`,
-        desc: `${aug.desc}\n(이 카드는 상대 땅에 도착했을 때 자동으로 선택지가 열립니다.)`,
-        actions: [{ label: '확인', variant: 'primary' }]
-    });
-}
-
-function triggerChaosRoulette(player, extraTurn) {
-    const aliveList = getAlivePlayers();
-    const events = [
-        {
-            name: '💰 혼돈의 배당금',
-            run: () => {
-                player.money += 120;
-                playSfx('playSalary');
-                return `${player.name}님이 룰렛 당첨으로 120만 원을 획득했습니다!`;
-            }
-        },
-        {
-            name: '🌪️ 전체 강제 이동',
-            run: () => {
-                const randIdx = Math.floor(Math.random() * 32);
-                const t = activeBoardScene.tiles32[randIdx];
-                activeBoardScene.teleportPlayerToTile(player, randIdx, { grantLapSalary: false });
-                return `${player.name}님이 무작위 칸 [${t.city || t.label.replace('\n', ' ')}](으)로 날아갔습니다!`;
-            }
-        },
-        {
-            name: '💸 세금 징수',
-            run: () => {
-                const tax = Math.min(80, player.money);
-                player.money -= tax;
-                playSfx('playCoinPay');
-                const bankResult = evaluateBankruptcyOrMiracle(player);
-                return `${player.name}님이 카오스 세금 ${tax}만 원을 납부했습니다!${bankResult.note}`;
-            }
-        },
-        {
-            name: '🎁 전 플레이어 보너스',
-            run: () => {
-                aliveList.forEach((p) => { p.money += 50; });
-                playSfx('playSalary');
-                return `생존한 모든 플레이어가 혼돈의 지원금 50만 원씩 받았습니다!`;
-            }
-        }
-    ];
-    const picked = events[Math.floor(Math.random() * events.length)];
-    const msg = picked.run();
-    renderSidePanels(gamePlayers);
-    openTileModal({
-        title: `🎡 카오스 룰렛: ${picked.name}`,
-        desc: msg,
-        actions: [{ label: '확인', variant: 'primary', onClick: () => advanceTurn(extraTurn) }]
-    });
-}
-
-function resolvePropertyPayment(player, owner, tile, finalToll, extraTurn, nextCallback = null) {
-    const finishStep = () => {
-        if (checkWinnerIfSingleSurvivor()) return;
-        if (nextCallback) nextCallback();
-        else advanceTurn(extraTurn);
-    };
-
-    const payAmount = Math.min(finalToll, Math.max(0, player.money));
-    player.money -= finalToll;
-    owner.money += payAmount;
-    playSfx('playCoinPay');
-    renderSidePanels(gamePlayers);
-
-    const bankResult = evaluateBankruptcyOrMiracle(player);
-    if (bankResult.status !== 'ok') {
-        openTileModal({
-            title: bankResult.status === 'revived' ? '🔥 기적의 부활!' : '💀 파산 탈락!',
-            desc: `${player.name}님이 ${owner.name}님의 [${tile.city}] 통행료 ${finalToll.toLocaleString()}만 원을 감당하지 못했습니다.${bankResult.note}`,
-            actions: [{ label: '확인', variant: 'primary', onClick: finishStep }]
-        });
-        return;
-    }
-
-    const takeoverIdx = player.holds.findIndex((h) => h.id === 'g_takeover');
-    const takeoverCost = Math.round(tile.price * 0.5);
-
-    if (takeoverIdx >= 0 && player.money >= takeoverCost) {
-        openTileModal({
-            title: `🏴 [${tile.city}] 인수 기회!`,
-            desc: `통행료 ${finalToll.toLocaleString()}만 원을 지불했습니다.\n보유 카드 [이게 왜 니 땅이야]를 사용해 ${takeoverCost}만 원(구매가의 50%)으로 땅을 인수할까요?`,
-            actions: [
-                {
-                    label: `인수하기 (${takeoverCost}만 원)`,
-                    variant: 'primary',
-                    onClick: () => {
-                        player.holds.splice(takeoverIdx, 1);
-                        player.money -= takeoverCost;
-                        owner.money += takeoverCost;
-                        tile.ownerId = player.id;
-                        tile.ownerColorPhaser = player.colorPhaser;
-                        activeBoardScene.rebuildPropertyVisuals();
-                        renderSidePanels(gamePlayers);
-
-                        const postBankResult = evaluateBankruptcyOrMiracle(player);
-                        openTileModal({
-                            title: '🤝 땅 인수 완료!',
-                            desc: `${player.name}님이 [${tile.city}] 땅을 인수했습니다!${postBankResult.note}`,
-                            actions: [{ label: '확인', variant: 'primary', onClick: finishStep }]
-                        });
-                    }
-                },
-                {
-                    label: '인수 안 함',
-                    variant: 'secondary',
-                    onClick: finishStep
-                }
-            ]
-        });
-        return;
-    }
-
-    openTileModal({
-        title: `💸 [${tile.city}] 통행료 지불`,
-        desc: `${owner.name}님의 땅에 도착하여 통행료 ${finalToll.toLocaleString()}만 원을 지불했습니다.`,
-        actions: [{ label: '확인', variant: 'primary', onClick: finishStep }]
-    });
-}
-
-function handlePropertyArrival(player, tile, extraTurn, nextCallback = null) {
-    const finishStep = () => {
-        if (checkWinnerIfSingleSurvivor()) return;
-        if (nextCallback) nextCallback();
-        else advanceTurn(extraTurn);
-    };
-
-    const owner = tile.ownerId ? getPlayerById(tile.ownerId) : null;
-
-    if (!owner || owner.bankrupted) {
-        tile.ownerId = null;
-        tile.ownerColorPhaser = null;
-        const canBuy = player.money >= tile.price;
-        openTileModal({
-            title: `🏙️ ${tile.city} (${tile.landmark})`,
-            desc: `주인 없는 땅입니다.\n구매 비용: ${tile.price}만 원 · 기본 통행료: ${calculatePropertyToll(tile, null)}만 원\n(현재 보유 자금: ${player.money.toLocaleString()}만 원)`,
-            actions: [
-                ...(canBuy ? [{
-                    label: `구매하기 (${tile.price}만 원)`,
-                    variant: 'primary',
-                    onClick: () => {
-                        player.money -= tile.price;
-                        tile.ownerId = player.id;
-                        tile.ownerColorPhaser = player.colorPhaser;
-                        playSfx('playBuyLand');
-                        activeBoardScene.rebuildPropertyVisuals();
-                        renderSidePanels(gamePlayers);
-                        const postBank = evaluateBankruptcyOrMiracle(player);
-                        if (postBank.status !== 'ok') {
-                            openTileModal({
-                                title: postBank.status === 'revived' ? '🔥 기적의 부활!' : '💀 파산 탈락!',
-                                desc: `${tile.city} 구매 직후 자금이 바닥났습니다.${postBank.note}`,
-                                actions: [{ label: '확인', variant: 'primary', onClick: finishStep }]
-                            });
-                        } else {
-                            finishStep();
-                        }
-                    }
-                }] : []),
-                {
-                    label: canBuy ? '구매 안 함' : '자금 부족 (닫기)',
-                    variant: 'secondary',
-                    onClick: finishStep
-                }
-            ]
-        });
-        return;
-    }
-
-    if (owner.id === player.id) {
-        if (hasPassive(player, 'g_festival')) {
-            tile.festivalMult = (tile.festivalMult || 1) * 2;
-            activeBoardScene.rebuildPropertyVisuals();
+        case 'g_triple': {
+            player.holds.splice(holdIndex, 1);
+            player.nextRollTriple = true;
             playSfx('playAugmentSelect');
+            renderSidePanels(gamePlayers);
             openTileModal({
-                title: `🎉 축제 발동! (${tile.city})`,
-                desc: `내 땅 [${tile.city}]에 도착하여 통행료 배율이 2배(현재 축제 x${tile.festivalMult})로 증가했습니다!`,
-                actions: [{ label: '확인', variant: 'primary', onClick: finishStep }]
+                title: '🎲🎲🎲 트리플 장전!',
+                desc: '이번 턴 주사위를 3개 굴립니다!',
+                actions: [{ label: '확인', variant: 'primary' }]
             });
             return;
         }
-        finishStep();
-        return;
-    }
 
-    const { multiplier, reasons } = getPropertyMultiplierBreakdown(tile, owner);
-    const totalToll = calculatePropertyToll(tile, owner);
-    const reasonText = reasons.length > 0 ? `\n적용 배율: x${multiplier} (${reasons.join(' · ')})` : '';
-
-    const shiftIdx = player.holds.findIndex((h) => h.id === 'p_toll_shift');
-    const angelIdx = player.holds.findIndex((h) => h.id === 'g_angel');
-    const halfIdx = player.holds.findIndex((h) => h.id === 's_toll_half');
-    const otherVictims = getAlivePlayers().filter((p) => p.id !== player.id && p.id !== owner.id);
-
-    const cardOptions = [];
-
-    if (angelIdx >= 0) {
-        cardOptions.push({
-            label: '😇 천사 카드 (전액 면제)',
-            variant: 'primary',
-            onClick: () => {
-                player.holds.splice(angelIdx, 1);
-                renderSidePanels(gamePlayers);
-                const devilIdx = owner.holds.findIndex((h) => h.id === 'g_devil');
-                if (devilIdx >= 0) {
-                    owner.holds.splice(devilIdx, 1);
-                    playSfx('playJailAlarm');
-                    renderSidePanels(gamePlayers);
-                    openTileModal({
-                        title: '😈 악마 카드 발동!',
-                        desc: `${owner.name}님이 [악마 카드]를 발동해 ${player.name}님의 천사 카드를 무효화했습니다!\n통행료 ${totalToll.toLocaleString()}만 원을 그대로 지불합니다.`,
-                        actions: [{
-                            label: '통행료 지불',
-                            variant: 'danger',
-                            onClick: () => resolvePropertyPayment(player, owner, tile, totalToll, extraTurn, nextCallback)
-                        }]
-                    });
-                } else {
-                    playSfx('playShieldBlock');
-                    openTileModal({
-                        title: '😇 천사 카드 발동!',
-                        desc: `${player.name}님이 통행료 ${totalToll.toLocaleString()}만 원을 전액 면제받았습니다!`,
-                        actions: [{ label: '확인', variant: 'primary', onClick: finishStep }]
-                    });
-                }
-            }
-        });
-    }
-
-    if (halfIdx >= 0) {
-        const halfToll = Math.round(totalToll * 0.5);
-        cardOptions.push({
-            label: `🏷️ 통행료 50% 할인 (${halfToll.toLocaleString()}만 원)`,
-            variant: 'warning',
-            onClick: () => {
-                player.holds.splice(halfIdx, 1);
-                renderSidePanels(gamePlayers);
-                resolvePropertyPayment(player, owner, tile, halfToll, extraTurn, nextCallback);
-            }
-        });
-    }
-
-    if (shiftIdx >= 0 && otherVictims.length > 0) {
-        cardOptions.push({
-            label: '📨 통행료 전가권 사용',
-            variant: 'warning',
-            onClick: () => {
-                player.holds.splice(shiftIdx, 1);
-                renderSidePanels(gamePlayers);
-                openTileModal({
-                    title: '📨 통행료 전가 대상 선택',
-                    desc: `${totalToll.toLocaleString()}만 원을 대신 지불할 상대를 선택하세요.`,
-                    actions: otherVictims.map((victim) => ({
-                        label: `${victim.order}순서 (${victim.name})`,
-                        variant: 'danger',
-                        onClick: () => {
-                            checkTargetBlockedByDefense(victim, player.name, '통행료 전가권', () => {
-                                const payAmt = Math.min(totalToll, Math.max(0, victim.money));
-                                victim.money -= totalToll;
-                                owner.money += payAmt;
-                                playSfx('playCoinPay');
-                                renderSidePanels(gamePlayers);
-                                const victimBank = evaluateBankruptcyOrMiracle(victim);
-                                openTileModal({
-                                    title: '📨 통행료 전가 완료!',
-                                    desc: `${victim.name}님이 대신 ${owner.name}님에게 ${totalToll.toLocaleString()}만 원을 지불했습니다!${victimBank.note}`,
-                                    actions: [{ label: '확인', variant: 'primary', onClick: finishStep }]
-                                });
-                            });
-                        }
-                    }))
-                });
-            }
-        });
-    }
-
-    if (cardOptions.length > 0) {
-        openTileModal({
-            title: `🚨 ${owner.name}님의 [${tile.city}] 도착!`,
-            desc: `통행료: ${totalToll.toLocaleString()}만 원${reasonText}\n보유 중인 방어/할인 카드를 사용하시겠습니까?`,
-            actions: [
-                ...cardOptions,
-                {
-                    label: `그냥 지불 (${totalToll.toLocaleString()}만 원)`,
-                    variant: 'danger',
-                    onClick: () => resolvePropertyPayment(player, owner, tile, totalToll, extraTurn, nextCallback)
-                }
-            ]
-        });
-        return;
-    }
-
-    resolvePropertyPayment(player, owner, tile, totalToll, extraTurn, nextCallback);
-}
-
-function handleTileArrival(player, tile, extraTurn, nextCallback = null) {
-    const finishStep = () => {
-        if (checkWinnerIfSingleSurvivor()) return;
-        if (nextCallback) nextCallback();
-        else advanceTurn(extraTurn);
-    };
-
-    if (player.bankrupted) {
-        finishStep();
-        return;
-    }
-
-    const carpetOwnerId = redCarpetTiles.get(tile.index);
-    if (carpetOwnerId && carpetOwnerId !== player.id) {
-        const carpetOwner = getPlayerById(carpetOwnerId);
-        if (carpetOwner && !carpetOwner.bankrupted) {
-            if (player.barrierCount > 0) {
-                player.barrierCount -= 1;
-                playSfx('playShieldBlock');
-                renderSidePanels(gamePlayers);
-                openTileModal({
-                    title: '🛡️ 빛의 결계로 카펫 강탈 방어!',
-                    desc: `${carpetOwner.name}님의 V.I.P 카펫 위에서 멈췄지만 [빛의 결계]로 100만 원 강탈을 막아냈습니다!`,
-                    actions: [{ label: '확인', variant: 'primary', onClick: () => continueMainTileArrival(player, tile, extraTurn, nextCallback) }]
-                });
-                return;
-            }
-            const stealAmt = Math.min(100, Math.max(0, player.money));
-            player.money -= 100;
-            carpetOwner.money += stealAmt;
-            playSfx('playCoinPay');
+        case 'g_double': {
+            player.holds.splice(holdIndex, 1);
+            player.nextRollDouble = true;
+            playSfx('playAugmentSelect');
             renderSidePanels(gamePlayers);
-            const bankResult = evaluateBankruptcyOrMiracle(player);
+            openTileModal({
+                title: '🎲 확정 더블 장전!',
+                desc: '이번 턴 주사위가 확정으로 더블이 나옵니다!',
+                actions: [{ label: '확인', variant: 'primary' }]
+            });
+            return;
+        }
 
-            if (bankResult.status !== 'ok') {
+        case 'p_light_barrier': {
+            player.holds.splice(holdIndex, 1);
+            player.barrierCount += 2;
+            playSfx('playAugmentSelect');
+            renderSidePanels(gamePlayers);
+            if (activeBoardScene) activeBoardScene.rebuildPawns();
+            openTileModal({
+                title: '✨ 빛의 결계 소환!',
+                desc: '내가 받는 모든 불리한 효과를 2회 무효화하는 결계가 활성화되었습니다.',
+                actions: [{ label: '확인', variant: 'primary' }]
+            });
+            return;
+        }
+
+        case 'p_steal_land': {
+            const oppProps = activeBoardScene.tiles32.filter((t) => {
+                if (t.type !== 'property' || !t.ownerId || t.ownerId === player.id) return false;
+                const owner = getPlayerById(t.ownerId);
+                return owner && !owner.bankrupted;
+            });
+            if (oppProps.length === 0) {
                 openTileModal({
-                    title: bankResult.status === 'revived' ? '🔥 V.I.P 카펫 강탈 후 부활!' : '💀 V.I.P 카펫 강탈로 파산!',
-                    desc: `${carpetOwner.name}님의 V.I.P 카펫 위에서 멈춰 100만 원을 빼앗겼습니다!${bankResult.note}`,
-                    actions: [{ label: '확인', variant: 'primary', onClick: finishStep }]
+                    title: '안내',
+                    desc: '상대방이 소유한 땅이 없습니다.',
+                    actions: [{ label: '확인', variant: 'secondary' }]
                 });
                 return;
             }
 
             openTileModal({
-                title: '🟥 V.I.P 카펫 강탈!',
-                desc: `${carpetOwner.name}님의 V.I.P 카펫 위에서 멈춰 100만 원을 빼앗겼습니다!`,
+                title: '🏴‍☠️ 니땅내땅 · 빼앗을 땅 선택',
+                desc: '상대가 소유 중인 땅 1개를 선택해 내 소유로 가져옵니다.',
+                doorTiles: oppProps.map((prop) => {
+                    const owner = getPlayerById(prop.ownerId);
+                    return {
+                        ...prop,
+                        label: `${prop.city} (${owner ? owner.name : '상대'})`,
+                        onSelect: (chosenProp) => {
+                            closeTileModal();
+                            player.holds.splice(holdIndex, 1);
+                            const ownerObj = getPlayerById(chosenProp.ownerId);
+                            const blocked = ownerObj ? tryBlockNegativeEffect(ownerObj, player.name, '니땅내땅') : null;
+                            if (blocked) {
+                                renderSidePanels(gamePlayers);
+                                openTileModal({
+                                    title: '🛡️ 방어 성공!',
+                                    desc: blocked,
+                                    actions: [{ label: '확인', variant: 'primary' }]
+                                });
+                                return;
+                            }
+                            chosenProp.ownerId = player.id;
+                            chosenProp.ownerColorPhaser = player.colorPhaser;
+                            chosenProp.color = blendColorWithWhite(player.colorPhaser, 0.72);
+                            chosenProp.border = player.colorPhaser;
+                            playSfx('playBuyLand');
+                            activeBoardScene.rebuildPropertyVisuals();
+                            renderSidePanels(gamePlayers);
+                            openTileModal({
+                                title: '🎉 땅 강탈 성공!',
+                                desc: `[${chosenProp.city}]의 소유권과 색상이 ${player.name}님에게 넘어왔습니다!`,
+                                actions: [{ label: '확인', variant: 'primary' }]
+                            });
+                        }
+                    };
+                }),
+                actions: [{ label: '취소', variant: 'secondary' }]
+            });
+            return;
+        }
+
+        case 'p_miracle': {
+            if (miracleUsedPlayerIds.has(player.id)) {
+                openTileModal({
+                    title: '사용 불가',
+                    desc: '구사일생은 게임 한 판당 한 번만 사용할 수 있습니다.',
+                    actions: [{ label: '확인', variant: 'secondary' }]
+                });
+                return;
+            }
+            if (player.money > 0) {
+                openTileModal({
+                    title: '구사일생',
+                    desc: '게임당 1회 발동 가능. 파산(보유 자금 0원) 상태일 때 자동 발동하여 부활 코인 1개와 함께 50만 원을 들고 출발 지점에서 부활하는 보험 카드입니다.',
+                    actions: [{ label: '확인', variant: 'secondary' }]
+                });
+                return;
+            }
+            const bankRes = evaluateBankruptcyOrMiracle(player);
+            openTileModal({
+                title: '🔥 구사일생 부활!',
+                desc: bankRes.note.trim() || `${player.name}님이 50만 원을 가지고 출발 지점에서 부활했습니다!`,
+                actions: [{ label: '확인', variant: 'primary' }]
+            });
+            return;
+        }
+
+        default: {
+            openTileModal({
+                title: `🃏 ${aug.name}`,
+                desc: `${aug.desc}\n(상대 땅 도착 시 자동으로 사용 선택창이 열립니다.)`,
+                actions: [{ label: '확인', variant: 'secondary' }]
+            });
+        }
+    }
+}
+
+function triggerJailRelayIfNeeded(escapedPlayer) {
+    if (escapedPlayer.jailRelayLeft && escapedPlayer.jailRelayLeft > 0) {
+        const relayCount = escapedPlayer.jailRelayLeft;
+        escapedPlayer.jailRelayLeft = 0;
+
+        const alive = getAlivePlayers();
+        const idx = alive.findIndex((p) => p.id === escapedPlayer.id);
+        const nextTarget = alive[(idx + 1) % alive.length];
+        if (nextTarget && nextTarget.id !== escapedPlayer.id && relayCount > 0) {
+            nextTarget.jailRelayLeft = relayCount - 1;
+            sendPlayerToJail(nextTarget);
+        }
+    }
+}
+
+function completeTurnStep(player, { allowDouble = false, isDouble = false, statusMsg = '' } = {}) {
+    if (checkWinnerIfSingleSurvivor()) return;
+
+    if (allowDouble && isDouble && !player.bankrupted) {
+        isBusy = false;
+        renderSidePanels(gamePlayers);
+        updateTurnBanner(statusMsg || `🎲 더블! ${player.order}순서(${player.name})님 한 번 더 굴리세요!`);
+        return;
+    }
+
+    const alive = getAlivePlayers();
+    const currentIdx = alive.findIndex((p) => p.id === player.id);
+    const nextPlayer = alive.length > 0 ? alive[(currentIdx + 1) % alive.length] : gamePlayers[0];
+    currentTurnOrder = nextPlayer.order;
+
+    isBusy = false;
+    renderSidePanels(gamePlayers);
+    updateTurnBanner(statusMsg || `다음 ${nextPlayer.order}순서(${nextPlayer.name}) 턴`);
+}
+
+function handleTileLanding(player, tile, moveMeta = {}) {
+    if (player.bankrupted) {
+        completeTurnStep(player, { allowDouble: false, isDouble: false });
+        return;
+    }
+
+    const { salaryReceived = 0, carpetRobbed = 0, isDouble = false, allowDouble = true } = moveMeta;
+    const extraLines = [];
+    if (salaryReceived > 0) extraLines.push(`(출발 통과 월급 +${salaryReceived}만 원 획득)`);
+    if (carpetRobbed > 0) extraLines.push(`(V.I.P 카펫 위에서 멈춰 -${carpetRobbed}만 원 강탈당함!)`);
+
+    let carpetBankNote = '';
+    if (carpetRobbed > 0) {
+        const carpetBankRes = evaluateBankruptcyOrMiracle(player);
+        if (carpetBankRes.note) {
+            carpetBankNote = carpetBankRes.note;
+            if (carpetBankRes.status === 'bankrupted') {
+                openTileModal({
+                    title: '💀 V.I.P 카펫 강탈로 파산!',
+                    desc: `${player.name}님이 V.I.P 카펫 통행료 강탈 여파로 파산했습니다.${carpetBankNote}`,
+                    actions: [{
+                        label: '확인',
+                        variant: 'primary',
+                        onClick: () => completeTurnStep(player, { allowDouble: false, isDouble: false })
+                    }]
+                });
+                return;
+            }
+        }
+    }
+
+    if (allowDouble && isDouble) extraLines.push(`🎲 더블 달성! 확인 후 주사위를 한 번 더 굴릴 수 있습니다.`);
+    const extraText = (extraLines.length > 0 ? `\n${extraLines.join('\n')}` : '') + carpetBankNote;
+
+    if (tile.type === 'corner') {
+        if (tile.cornerKey === 'start') {
+            openTileModal({
+                title: '출발 칸 도착',
+                desc: `${player.name}님이 출발 칸에 도착했습니다.${extraText}`,
+                actions: [{
+                    label: allowDouble && isDouble ? '한 번 더 굴리기' : '턴 넘기기',
+                    variant: 'primary',
+                    onClick: () => completeTurnStep(player, {
+                        allowDouble,
+                        isDouble,
+                        statusMsg: allowDouble && isDouble ? '' : `${player.name} 출발 도착 · 다음 턴으로 이동`
+                    })
+                }]
+            });
+            return;
+        }
+
+        if (tile.cornerKey === 'jail') {
+            player.jailTurns = 2;
+            playSfx('playJailAlarm');
+            renderSidePanels(gamePlayers);
+            openTileModal({
+                title: '🔒 감옥 수감!',
+                desc: `${player.name}님이 감옥에 갇혔습니다.\n본인 턴에 주사위를 굴려 더블이 나오면 즉시 탈출하며, 2턴 내내 실패하면 2턴 휴식 후 풀려납니다.${extraText}`,
                 actions: [{
                     label: '확인',
                     variant: 'primary',
-                    onClick: () => continueMainTileArrival(player, tile, extraTurn, nextCallback)
+                    onClick: () => completeTurnStep(player, {
+                        allowDouble: false,
+                        isDouble: false,
+                        statusMsg: `${player.name} 감옥 수감!`
+                    })
+                }]
+            });
+            return;
+        }
+
+        if (tile.cornerKey === 'door') {
+            player.pendingDoor = true;
+            renderSidePanels(gamePlayers);
+            openTileModal({
+                title: '🚪 어디로든 문 도착!',
+                desc: `${player.name}님이 어디로든 문에 도착했습니다.\n이번 턴은 종료되며, 다음 본인 턴에 원하는 칸을 선택해 이동할 수 있습니다.${extraText}`,
+                actions: [{
+                    label: '턴 종료',
+                    variant: 'primary',
+                    onClick: () => completeTurnStep(player, {
+                        allowDouble: false,
+                        isDouble: false,
+                        statusMsg: `${player.name} 어디로든 문 대기 (다음 턴에 이동)`
+                    })
+                }]
+            });
+            return;
+        }
+
+        if (tile.cornerKey === 'roulette') {
+            openTileModal({
+                title: '🎰 카오스 룰렛',
+                desc: `${player.name}님이 카오스 룰렛에 도착했습니다. (룰렛 효과는 추후 완성 예정)${extraText}`,
+                actions: [{
+                    label: allowDouble && isDouble ? '한 번 더 굴리기' : '확인',
+                    variant: 'primary',
+                    onClick: () => completeTurnStep(player, {
+                        allowDouble,
+                        isDouble,
+                        statusMsg: allowDouble && isDouble ? '' : `${player.name} 카오스 룰렛 통과`
+                    })
                 }]
             });
             return;
         }
     }
 
-    continueMainTileArrival(player, tile, extraTurn, nextCallback);
-}
-
-function continueMainTileArrival(player, tile, extraTurn, nextCallback = null) {
-    const finishStep = () => {
-        if (checkWinnerIfSingleSurvivor()) return;
-        if (nextCallback) nextCallback();
-        else advanceTurn(extraTurn);
-    };
-
     if (tile.type === 'augment') {
-        openAugmentSelectionModal(player, tile.tier, extraTurn, 2);
+        openAugmentSelectionModal(player, tile.tier, () => {
+            completeTurnStep(player, {
+                allowDouble,
+                isDouble,
+                statusMsg: allowDouble && isDouble ? '' : `${player.name} ${AUGMENT_TIER_LABEL[tile.tier]} 증강 선택 완료`
+            });
+        });
         return;
     }
 
     if (tile.type === 'property') {
-        handlePropertyArrival(player, tile, extraTurn, nextCallback);
-        return;
-    }
+        if (!tile.ownerId) {
+            const canAfford = player.money >= tile.price;
+            const actions = [];
 
-    if (tile.type === 'corner') {
-        if (tile.cornerKey === 'jail') {
-            sendPlayerToJail(player, '감옥 칸에 도착했습니다!', finishStep);
-            return;
-        }
-        if (tile.cornerKey === 'roulette') {
-            triggerChaosRoulette(player, extraTurn);
-            return;
-        }
-        if (tile.cornerKey === 'door') {
-            player.pendingDoor = true;
-            renderSidePanels(gamePlayers);
+            if (canAfford) {
+                actions.push({
+                    label: `구매 (${tile.price}만)`,
+                    variant: 'primary',
+                    onClick: () => {
+                        player.money -= tile.price;
+                        tile.ownerId = player.id;
+                        tile.ownerColorPhaser = player.colorPhaser;
+                        tile.color = blendColorWithWhite(player.colorPhaser, 0.72);
+                        tile.border = player.colorPhaser;
+                        playSfx('playBuyLand');
+                        activeBoardScene.rebuildPropertyVisuals();
+                        renderSidePanels(gamePlayers);
+                        completeTurnStep(player, {
+                            allowDouble,
+                            isDouble,
+                            statusMsg: allowDouble && isDouble ? '' : `${player.name}님이 [${tile.city}] 구매 완료!`
+                        });
+                    }
+                });
+            }
+
+            actions.push({
+                label: canAfford ? '패스' : '자금 부족 (패스)',
+                variant: 'secondary',
+                onClick: () => completeTurnStep(player, {
+                    allowDouble,
+                    isDouble,
+                    statusMsg: allowDouble && isDouble ? '' : `${player.name}님이 [${tile.city}] 구매 패스`
+                })
+            });
+
             openTileModal({
-                title: '🚪 어디로든 문 도착!',
-                desc: `${player.name}님이 어디로든 문에 도착했습니다!\n다음 턴에 주사위 대신 원하는 칸을 골라 이동합니다.`,
-                actions: [{ label: '확인', variant: 'primary', onClick: finishStep }]
+                title: `🏙️ ${tile.city} (${tile.landmark})`,
+                desc: `주인이 없는 땅입니다.\n구매 가격: ${tile.price}만 원 / 보유 자금: ${player.money}만 원${extraText}`,
+                actions
             });
             return;
         }
+
+        if (tile.ownerId === player.id) {
+            let festivalMsg = '';
+            if (hasPassive(player, 'g_festival')) {
+                tile.festivalMult = (tile.festivalMult || 1) * 2;
+                playSfx('playAugmentSelect');
+                activeBoardScene.rebuildPropertyVisuals();
+                festivalMsg = `\n🎉 [축제] 발동! [${tile.city}] 통행료가 x${tile.festivalMult}배로 상승했습니다!`;
+            }
+            openTileModal({
+                title: `🏠 내 땅: ${tile.city}`,
+                desc: `이미 ${player.name}님이 소유한 땅입니다.${festivalMsg}${extraText}`,
+                actions: [{
+                    label: allowDouble && isDouble ? '한 번 더 굴리기' : '확인',
+                    variant: 'primary',
+                    onClick: () => completeTurnStep(player, {
+                        allowDouble,
+                        isDouble,
+                        statusMsg: allowDouble && isDouble ? '' : `${player.name}님 내 땅 [${tile.city}] 도착`
+                    })
+                }]
+            });
+            return;
+        }
+
+        const owner = getPlayerById(tile.ownerId);
+        const baseToll = calculatePropertyToll(tile, owner);
+        const ownerName = owner ? owner.name : '다른 플레이어';
+
+        const finishTollSettlement = (finalToll, note = '', payer = player, shiftedToVictim = false) => {
+            const actualPaid = Math.min(payer.money, finalToll);
+            payer.money -= actualPaid;
+            if (owner && !owner.bankrupted) owner.money += actualPaid;
+            if (actualPaid > 0) playSfx('playTollPay');
+
+            const bankRes = evaluateBankruptcyOrMiracle(payer);
+            if (bankRes.note) {
+                note += bankRes.note;
+            }
+
+            renderSidePanels(gamePlayers);
+
+            const takeoverIdx = player.holds.findIndex((h) => h.id === 'g_takeover');
+            const takeoverCost = Math.round(tile.price * 0.5);
+            const postActions = [];
+
+            if (!player.bankrupted && !shiftedToVictim && takeoverIdx >= 0 && player.money >= takeoverCost) {
+                postActions.push({
+                    label: `이게 왜 니 땅이야! 인수 (${takeoverCost}만)`,
+                    variant: 'warning',
+                    onClick: () => {
+                        player.holds.splice(takeoverIdx, 1);
+                        player.money -= takeoverCost;
+                        if (owner && !owner.bankrupted) owner.money += takeoverCost;
+                        tile.ownerId = player.id;
+                        tile.ownerColorPhaser = player.colorPhaser;
+                        tile.color = blendColorWithWhite(player.colorPhaser, 0.72);
+                        tile.border = player.colorPhaser;
+                        playSfx('playBuyLand');
+                        activeBoardScene.rebuildPropertyVisuals();
+                        renderSidePanels(gamePlayers);
+                        completeTurnStep(player, {
+                            allowDouble,
+                            isDouble,
+                            statusMsg: `${player.name}님이 [${tile.city}]를 ${takeoverCost}만 원에 인수했습니다!`
+                        });
+                    }
+                });
+            }
+
+            postActions.push({
+                label: (allowDouble && isDouble && !player.bankrupted) ? '한 번 더 굴리기' : '확인',
+                variant: 'primary',
+                onClick: () => completeTurnStep(player, {
+                    allowDouble: allowDouble && !player.bankrupted,
+                    isDouble,
+                    statusMsg: (allowDouble && isDouble && !player.bankrupted) ? '' : `${payer.name} → ${ownerName} 통행료 ${actualPaid}만 지불`
+                })
+            });
+
+            const payerDesc = shiftedToVictim
+                ? `${payer.name}님이 대신 통행료 ${actualPaid}만 원을 지불했습니다. (${player.name}님 지불액 0원)`
+                : `${ownerName}님 소유의 [${tile.city}]에 도착했습니다.\n지불 통행료: ${actualPaid}만 원`;
+
+            openTileModal({
+                title: bankRes.status === 'bankrupted' ? `💀 파산 탈락 (${tile.city})` : `💸 통행료 정산 (${tile.city})`,
+                desc: `${payerDesc}${note}${extraText}`,
+                actions: postActions
+            });
+        };
+
+        const tollActions = [];
+        const angelIdx = player.holds.findIndex((h) => h.id === 'g_angel');
+        const halfIdx = player.holds.findIndex((h) => h.id === 's_toll_half');
+        const shiftIdx = player.holds.findIndex((h) => h.id === 'p_toll_shift');
+
+        if (angelIdx >= 0) {
+            tollActions.push({
+                label: '천사 카드 사용 (면제)',
+                variant: 'primary',
+                onClick: () => {
+                    player.holds.splice(angelIdx, 1);
+                    const devilIdx = owner ? owner.holds.findIndex((h) => h.id === 'g_devil') : -1;
+                    if (devilIdx >= 0) {
+                        owner.holds.splice(devilIdx, 1);
+                        finishTollSettlement(baseToll, `\n😈 ${ownerName}님의 [악마 카드]로 천사 카드가 무효화되었습니다!`, player, false);
+                    } else {
+                        finishTollSettlement(0, `\n😇 [천사 카드]로 통행료가 면제되었습니다!`, player, false);
+                    }
+                }
+            });
+        }
+
+        if (halfIdx >= 0) {
+            tollActions.push({
+                label: `통행료 할인 (${Math.round(baseToll * 0.5)}만)`,
+                variant: 'warning',
+                onClick: () => {
+                    player.holds.splice(halfIdx, 1);
+                    finishTollSettlement(Math.round(baseToll * 0.5), `\n🎟️ [통행료 할인] 적용!`, player, false);
+                }
+            });
+        }
+
+        if (shiftIdx >= 0) {
+            const others = getAlivePlayers().filter((p) => p.id !== player.id);
+            others.forEach((victim) => {
+                tollActions.push({
+                    label: `전가권 → ${victim.name}`,
+                    variant: 'danger',
+                    onClick: () => {
+                        player.holds.splice(shiftIdx, 1);
+                        const blocked = tryBlockNegativeEffect(victim, player.name, '통행료 전가권');
+                        if (blocked) {
+                            finishTollSettlement(baseToll, `\n${blocked}`, player, false);
+                        } else {
+                            finishTollSettlement(baseToll, `\n👉 [통행료 전가권] 발동! ${player.name} 대신 ${victim.name}님이 지불합니다.`, victim, true);
+                        }
+                    }
+                });
+            });
+        }
+
+        if (tollActions.length > 0) {
+            tollActions.push({
+                label: `그냥 지불 (${baseToll}만)`,
+                variant: 'secondary',
+                onClick: () => finishTollSettlement(baseToll, '', player, false)
+            });
+
+            openTileModal({
+                title: `💸 ${ownerName}의 땅 [${tile.city}] 도착`,
+                desc: `통행료 ${baseToll}만 원이 발생했습니다.\n보유 중인 방어/할인 카드를 사용하시겠습니까?`,
+                actions: tollActions
+            });
+        } else {
+            finishTollSettlement(baseToll, '', player, false);
+        }
+        return;
     }
 
-    finishStep();
+    completeTurnStep(player, {
+        allowDouble,
+        isDouble,
+        statusMsg: allowDouble && isDouble ? '' : `${player.name} → [${tile.label || '일반 칸'}] 도착`
+    });
 }
 
-function openDoorDestinationModal(player) {
-    const doorTiles = activeBoardScene.tiles32
-        .filter((t) => t.index !== player.tileIndex)
-        .map((t) => ({
+function openPendingDoorSelector(player) {
+    isBusy = true;
+    updateTurnBanner(`${player.order}순서(${player.name}) 어디로든 문 목적지 선택 중...`);
+
+    const selectableTiles = activeBoardScene.tiles32.filter((t) => t.cornerKey !== 'door');
+
+    openTileModal({
+        title: '🚪 어디로든 문 발동!',
+        desc: `${player.name}님, 이동할 목적지 칸을 선택하세요.\n(어디로든 문 칸을 제외한 모든 칸으로 이동 가능)`,
+        doorTiles: selectableTiles.map((t) => ({
             ...t,
             onSelect: (chosenTile) => {
                 closeTileModal();
                 player.pendingDoor = false;
                 renderSidePanels(gamePlayers);
-                activeBoardScene.teleportPlayerToTile(player, chosenTile.index, {
-                    grantLapSalary: true,
-                    onComplete: () => {
-                        handleTileArrival(player, chosenTile, false);
-                    }
+
+                activeBoardScene.teleportPlayerToTile(player, chosenTile.index, { grantLapSalary: true }, (teleMeta) => {
+                    handleTileLanding(player, chosenTile, {
+                        salaryReceived: teleMeta.salaryReceived,
+                        isDouble: false,
+                        allowDouble: false
+                    });
                 });
             }
-        }));
-
-    openTileModal({
-        title: '🚪 어디로든 문 · 이동할 칸 선택',
-        desc: `${player.name}님, 이동하고 싶은 보드 칸을 선택하세요.`,
-        doorTiles
+        }))
     });
 }
 
-function renderDiceTray(values, { rolling = false, isDouble = false } = {}) {
-    const tray = document.getElementById('dice-tray');
-    tray.innerHTML = values.map((v) => `
-        <div class="die-box ${rolling ? 'rolling' : ''} ${isDouble ? 'double-hit' : ''}">${v}</div>
-    `).join('');
-}
+const rollDiceBtn = document.getElementById('btn-roll-dice');
+const die1El = document.getElementById('die-1');
+const die2El = document.getElementById('die-2');
+const die3El = document.getElementById('die-3');
+const diceSumLabel = document.getElementById('dice-sum-label');
 
-function onRollDiceClick() {
+rollDiceBtn.addEventListener('click', () => {
     if (isBusy || isGameOver || !activeBoardScene) return;
 
-    const player = getCurrentTurnPlayer();
+    const activePlayer = getCurrentTurnPlayer();
+    if (!activePlayer || activePlayer.bankrupted) {
+        checkWinnerIfSingleSurvivor();
+        return;
+    }
 
-    if (player.pendingDoor) {
-        isBusy = true;
-        updateTurnBanner();
-        openDoorDestinationModal(player);
+    if (activePlayer.pendingDoor) {
+        playSfx('playClick');
+        openPendingDoorSelector(activePlayer);
         return;
     }
 
     isBusy = true;
     updateTurnBanner();
 
-    const useTriple = !!player.nextRollTriple;
-    const useDouble = !!player.nextRollDouble;
-    player.nextRollTriple = false;
-    player.nextRollDouble = false;
+    const useTriple = !!activePlayer.nextRollTriple;
+    const forceDouble = !!activePlayer.nextRollDouble;
+    activePlayer.nextRollTriple = false;
+    activePlayer.nextRollDouble = false;
 
-    const diceCount = useTriple ? 3 : 2;
+    die3El.style.display = useTriple ? 'flex' : 'none';
+    [die1El, die2El, die3El].forEach((el) => {
+        el.classList.remove('double-hit');
+        el.classList.add('rolling');
+    });
+    diceSumLabel.innerText = '굴리는 중...';
+
     let tick = 0;
-
-    const rollInterval = setInterval(() => {
-        tick++;
-        const tempVals = Array.from({ length: diceCount }, () => Math.floor(Math.random() * 6) + 1);
-        renderDiceTray(tempVals, { rolling: true });
+    const totalTicks = 8;
+    const rollTimer = setInterval(() => {
+        tick += 1;
         playSfx('playDiceTick');
+        die1El.innerText = String(Math.floor(Math.random() * 6) + 1);
+        die2El.innerText = String(Math.floor(Math.random() * 6) + 1);
+        if (useTriple) die3El.innerText = String(Math.floor(Math.random() * 6) + 1);
 
-        if (tick >= 9) {
-            clearInterval(rollInterval);
+        if (tick >= totalTicks) {
+            clearInterval(rollTimer);
+            const d1 = Math.floor(Math.random() * 6) + 1;
+            const d2 = forceDouble ? d1 : (Math.floor(Math.random() * 6) + 1);
+            const d3 = useTriple ? (Math.floor(Math.random() * 6) + 1) : 0;
 
-            let diceVals = Array.from({ length: diceCount }, () => Math.floor(Math.random() * 6) + 1);
-            if (useDouble) {
-                const fixedNum = Math.floor(Math.random() * 6) + 1;
-                diceVals = diceVals.map(() => fixedNum);
+            const totalSteps = d1 + d2 + d3;
+            const isTripleHit = useTriple && (d1 === d2 && d2 === d3);
+            const isDouble = !useTriple ? (d1 === d2) : (d1 === d2 || d2 === d3 || d1 === d3);
+
+            playSfx('playDiceResult', isDouble, isTripleHit);
+
+            die1El.innerText = String(d1);
+            die2El.innerText = String(d2);
+            if (useTriple) die3El.innerText = String(d3);
+
+            [die1El, die2El, die3El].forEach((el) => el.classList.remove('rolling'));
+            if (isDouble) {
+                die1El.classList.add('double-hit');
+                die2El.classList.add('double-hit');
+                if (isTripleHit) die3El.classList.add('double-hit');
             }
 
-            const totalSteps = diceVals.reduce((a, b) => a + b, 0);
-            const isDouble = diceVals.length >= 2 && diceVals[0] === diceVals[1];
-            const isTriple = diceVals.length === 3 && diceVals[0] === diceVals[1] && diceVals[1] === diceVals[2];
-
-            renderDiceTray(diceVals, { rolling: false, isDouble: isDouble || isTriple });
-            if (isDouble || isTriple) {
-                playSfx('playDoubleHit');
+            const passiveBonusNotes = [];
+            if (hasPassive(activePlayer, 's_lucky7') && totalSteps === 7) {
+                activePlayer.money += 30;
+                playSfx('playCoinGain');
+                passiveBonusNotes.push('🍀 럭키 세븐 +30만 원!');
+            }
+            if (hasPassive(activePlayer, 'g_gold_dice')) {
+                if (isTripleHit) {
+                    activePlayer.money += 333;
+                    playSfx('playCoinGain');
+                    passiveBonusNotes.push('👑 황금 주사위 트리플 +333만 원!');
+                } else if (isDouble) {
+                    activePlayer.money += 22;
+                    playSfx('playCoinGain');
+                    passiveBonusNotes.push('✨ 황금 주사위 더블 +22만 원!');
+                }
+            }
+            if (passiveBonusNotes.length > 0) {
+                renderSidePanels(gamePlayers);
             }
 
-            if (player.jailTurns > 0) {
-                if (isDouble || isTriple) {
-                    player.jailTurns = 0;
+            const diceText = useTriple ? `${d1} + ${d2} + ${d3} = ${totalSteps}칸` : `${d1} + ${d2} = ${totalSteps}칸`;
+            diceSumLabel.innerText = isTripleHit ? `${diceText} (트리플!)` : isDouble ? `${diceText} (더블!)` : diceText;
+
+            if (activePlayer.jailTurns > 0) {
+                if (isDouble) {
+                    activePlayer.jailTurns = 0;
+                    triggerJailRelayIfNeeded(activePlayer);
                     renderSidePanels(gamePlayers);
-                    onPlayerReleasedFromJail(player, () => {
-                        openTileModal({
-                            title: '🎉 더블 탈출 성공!',
-                            desc: `주사위 [${diceVals.join(', ')}] 더블로 감옥에서 탈출하여 ${totalSteps}칸 이동합니다!`,
-                            actions: [{
-                                label: '이동하기',
-                                variant: 'primary',
-                                onClick: () => {
-                                    activeBoardScene.animateMovePlayer(player, totalSteps, ({ pathVisited }) => {
-                                        if (hasPassive(player, 'p_vip')) {
-                                            redCarpetTiles.forEach((ownerId, k) => {
-                                                if (ownerId === player.id) redCarpetTiles.delete(k);
-                                            });
-                                            pathVisited.forEach((tIdx) => redCarpetTiles.set(tIdx, player.id));
-                                            activeBoardScene.rebuildRedCarpets();
-                                        }
-                                        const landedTile = activeBoardScene.tiles32[player.tileIndex];
-                                        handleTileArrival(player, landedTile, false);
-                                    });
-                                }
-                            }]
+                    updateTurnBanner(`🎉 더블! ${activePlayer.name} 감옥 탈출! ${totalSteps}칸 이동!`);
+
+                    activeBoardScene.movePlayerClockwise(activePlayer, totalSteps, (moveMeta) => {
+                        const landedTile = activeBoardScene.tiles32[activePlayer.tileIndex];
+                        handleTileLanding(activePlayer, landedTile, {
+                            ...moveMeta,
+                            isDouble: false,
+                            allowDouble: false
                         });
                     });
                 } else {
-                    player.jailTurns -= 1;
-                    renderSidePanels(gamePlayers);
-                    if (player.jailTurns <= 0) {
-                        onPlayerReleasedFromJail(player, () => {
-                            openTileModal({
-                                title: '🔓 형기 만료 석방',
-                                desc: `주사위 [${diceVals.join(', ')}] — 더블에 실패했지만 3턴이 지나 다음 턴부터 자유롭게 이동합니다.`,
-                                actions: [{ label: '확인', variant: 'primary', onClick: () => advanceTurn(false) }]
-                            });
-                        });
-                    } else {
-                        openTileModal({
-                            title: '⛓️ 감옥 탈출 실패',
-                            desc: `주사위 [${diceVals.join(', ')}] — 더블이 나오지 않아 감옥에 남습니다. (남은 수감 ${player.jailTurns}턴)`,
-                            actions: [{ label: '확인', variant: 'primary', onClick: () => advanceTurn(false) }]
-                        });
+                    activePlayer.jailTurns -= 1;
+                    if (activePlayer.jailTurns === 0) {
+                        triggerJailRelayIfNeeded(activePlayer);
                     }
+                    renderSidePanels(gamePlayers);
+
+                    const releasedAfterWait = activePlayer.jailTurns === 0;
+                    const jailMsg = releasedAfterWait
+                        ? `${activePlayer.name}님이 더블에 실패해 2턴 강제 휴식을 모두 마쳤습니다.\n다음 턴부터 정상 이동할 수 있습니다.`
+                        : `${activePlayer.name}님이 더블에 실패해 감옥에 남습니다.\n(남은 휴식 및 탈출 기회: ${activePlayer.jailTurns}턴)`;
+
+                    openTileModal({
+                        title: '🔒 감옥 탈출 실패',
+                        desc: jailMsg,
+                        actions: [{
+                            label: '다음 턴으로',
+                            variant: 'primary',
+                            onClick: () => completeTurnStep(activePlayer, {
+                                allowDouble: false,
+                                isDouble: false,
+                                statusMsg: `${activePlayer.name} 감옥 잔류`
+                            })
+                        }]
+                    });
                 }
                 return;
             }
 
-            let bonusLogs = [];
-            if (hasPassive(player, 's_lucky7') && totalSteps === 7) {
-                player.money += 30;
-                bonusLogs.push('🍀 럭키 세븐 발동! +30만 원');
-            }
-            if (hasPassive(player, 'g_gold_dice')) {
-                if (isTriple) {
-                    player.money += 333;
-                    bonusLogs.push('👑 황금 주사위 트리플! +333만 원');
-                } else if (isDouble) {
-                    player.money += 22;
-                    bonusLogs.push('✨ 황금 주사위 더블! +22만 원');
-                }
-            }
-            if (bonusLogs.length > 0) {
-                playSfx('playSalary');
-                renderSidePanels(gamePlayers);
-            }
+            updateTurnBanner(
+                isDouble
+                    ? `🎲 더블! ${activePlayer.order}순서(${activePlayer.name}) · ${totalSteps}칸 이동! ${passiveBonusNotes.join(' ')}`
+                    : `${activePlayer.order}순서(${activePlayer.name}) · ${totalSteps}칸 이동! ${passiveBonusNotes.join(' ')}`
+            );
 
-            const extraTurn = isDouble || isTriple;
-            updateTurnBanner(`${player.order}순서(${player.name}) 주사위 [${diceVals.join(', ')}] → ${totalSteps}칸 이동!${bonusLogs.length ? ' · ' + bonusLogs.join(' / ') : ''}`);
-
-            activeBoardScene.animateMovePlayer(player, totalSteps, ({ pathVisited }) => {
-                if (hasPassive(player, 'p_vip')) {
-                    redCarpetTiles.forEach((ownerId, k) => {
-                        if (ownerId === player.id) redCarpetTiles.delete(k);
-                    });
-                    pathVisited.forEach((tIdx) => redCarpetTiles.set(tIdx, player.id));
-                    activeBoardScene.rebuildRedCarpets();
-                }
-
-                const landedTile = activeBoardScene.tiles32[player.tileIndex];
-                handleTileArrival(player, landedTile, extraTurn);
+            activeBoardScene.movePlayerClockwise(activePlayer, totalSteps, (moveMeta) => {
+                const landedTile = activeBoardScene.tiles32[activePlayer.tileIndex];
+                handleTileLanding(activePlayer, landedTile, {
+                    ...moveMeta,
+                    isDouble,
+                    allowDouble: true
+                });
             });
         }
     }, 65);
+});
+
+function computeSafeBoardSize() {
+    const stageEl = document.getElementById('board-center-stage');
+    const rect = stageEl ? stageEl.getBoundingClientRect() : null;
+    const stageW = rect && rect.width > 0 ? rect.width : (window.innerWidth - 300 - 340 - 44);
+    const stageH = rect && rect.height > 0 ? rect.height : (window.innerHeight - 52 - 20);
+    const borderAllowance = 14;
+    return Math.max(420, Math.floor(Math.min(stageW, stageH) - borderAllowance));
 }
 
-/* 사운드 설정 모달 로직 */
-const settingsModalEl = document.getElementById('settings-modal');
+const canvasSize = computeSafeBoardSize();
 
-function syncSettingsModalUI() {
-    if (typeof soundFX === 'undefined' || !soundFX) return;
-    const s = soundFX.settings;
-
-    const bgmSlider = document.getElementById('setting-bgm-vol');
-    const sfxSlider = document.getElementById('setting-sfx-vol');
-    const bgmLabel = document.getElementById('setting-bgm-label');
-    const sfxLabel = document.getElementById('setting-sfx-label');
-    const muteBtn = document.getElementById('setting-mute-btn');
-
-    if (bgmSlider) bgmSlider.value = Math.round(s.bgmVolume * 100);
-    if (sfxSlider) sfxSlider.value = Math.round(s.sfxVolume * 100);
-    if (bgmLabel) bgmLabel.innerText = `${Math.round(s.bgmVolume * 100)}%`;
-    if (sfxLabel) sfxLabel.innerText = `${Math.round(s.sfxVolume * 100)}%`;
-    if (muteBtn) {
-        muteBtn.innerText = s.muted ? '🔇 전체 음소거 켜짐 (클릭하여 해제)' : '🔊 사운드 켜짐 (클릭하여 전체 음소거)';
-        muteBtn.className = `modal-btn ${s.muted ? 'danger' : 'warning'}`;
-    }
-}
-
-function openSettingsModal() {
-    playSfx('playClick');
-    syncSettingsModalUI();
-    settingsModalEl.classList.add('open');
-}
-
-function closeSettingsModal() {
-    playSfx('playClick');
-    settingsModalEl.classList.remove('open');
-}
-
-function onBgmVolumeInput(val) {
-    if (typeof soundFX !== 'undefined' && soundFX) {
-        soundFX.setBgmVolume(Number(val) / 100);
-        syncSettingsModalUI();
-    }
-}
-
-function onSfxVolumeInput(val) {
-    if (typeof soundFX !== 'undefined' && soundFX) {
-        soundFX.setSfxVolume(Number(val) / 100);
-        syncSettingsModalUI();
-    }
-}
-
-function onToggleMuteClick() {
-    if (typeof soundFX !== 'undefined' && soundFX) {
-        soundFX.toggleMute();
-        playSfx('playClick');
-        syncSettingsModalUI();
-    }
-}
-
-const stageEl = document.getElementById('board-center-stage');
-const initialSide = Math.max(420, Math.min(stageEl.clientWidth || 720, stageEl.clientHeight || 720));
-
-const config = {
+const phaserGame = new Phaser.Game({
     type: Phaser.AUTO,
+    width: canvasSize,
+    height: canvasSize,
     parent: 'phaser-game-container',
-    width: initialSide,
-    height: initialSide,
-    backgroundColor: '#fceabb',
-    scene: [BoardScene],
-    scale: {
-        mode: Phaser.Scale.NONE
-    }
-};
-
-const game = new Phaser.Game(config);
+    backgroundColor: '#f2ffc2',
+    scene: [ChaosBoardScene]
+});
 
 window.addEventListener('resize', () => {
-    const nextSide = Math.max(420, Math.min(stageEl.clientWidth, stageEl.clientHeight));
-    if (Math.abs(game.scale.width - nextSide) > 4) {
-        game.scale.resize(nextSide, nextSide);
-        if (activeBoardScene) {
-            activeBoardScene.scene.restart();
-        }
+    const nextSize = computeSafeBoardSize();
+    if (phaserGame && phaserGame.scale && Math.abs(phaserGame.scale.width - nextSize) >= 4) {
+        phaserGame.scale.resize(nextSize, nextSize);
     }
 });
+
+// ⚙️ 설정 팝업 및 사운드 슬라이더 제어
+(function initSettingsPopup() {
+    const openBtn = document.getElementById('btn-open-settings');
+    const closeBtn = document.getElementById('btn-close-settings');
+    const modal = document.getElementById('settings-modal');
+    const sliderMaster = document.getElementById('slider-master');
+    const sliderBgm = document.getElementById('slider-bgm');
+    const sliderSfx = document.getElementById('slider-sfx');
+    const valMaster = document.getElementById('val-master');
+    const valBgm = document.getElementById('val-bgm');
+    const valSfx = document.getElementById('val-sfx');
+    const muteBtn = document.getElementById('btn-toggle-mute');
+    const testSfxBtn = document.getElementById('btn-test-sfx');
+
+    if (!openBtn || !modal) return;
+
+    function getAudioState() {
+        if (typeof soundFX !== 'undefined' && soundFX && soundFX.settings) {
+            return soundFX.settings;
+        }
+        return { master: 0.7, bgm: 0.45, sfx: 0.8, muted: false };
+    }
+
+    function syncUI() {
+        const st = getAudioState();
+        const m = Math.round((st.master ?? 0.7) * 100);
+        const b = Math.round((st.bgm ?? 0.45) * 100);
+        const s = Math.round((st.sfx ?? 0.8) * 100);
+
+        if (sliderMaster) sliderMaster.value = m;
+        if (sliderBgm) sliderBgm.value = b;
+        if (sliderSfx) sliderSfx.value = s;
+
+        if (valMaster) valMaster.innerText = `${m}%`;
+        if (valBgm) valBgm.innerText = `${b}%`;
+        if (valSfx) valSfx.innerText = `${s}%`;
+
+        if (muteBtn) {
+            muteBtn.innerText = st.muted ? '🔊 음소거 해제' : '🔇 전체 음소거';
+        }
+    }
+
+    syncUI();
+
+    openBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        playSfx('playClick');
+        syncUI();
+        modal.classList.add('open');
+    });
+
+    if (closeBtn) {
+        closeBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            playSfx('playClick');
+            modal.classList.remove('open');
+        });
+    }
+
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) {
+            modal.classList.remove('open');
+        }
+    });
+
+    if (sliderMaster) {
+        sliderMaster.addEventListener('input', (e) => {
+            const v = Number(e.target.value);
+            if (valMaster) valMaster.innerText = `${v}%`;
+            playSfx('setVolume', 'master', v);
+        });
+    }
+
+    if (sliderBgm) {
+        sliderBgm.addEventListener('input', (e) => {
+            const v = Number(e.target.value);
+            if (valBgm) valBgm.innerText = `${v}%`;
+            playSfx('setVolume', 'bgm', v);
+        });
+    }
+
+    if (sliderSfx) {
+        sliderSfx.addEventListener('input', (e) => {
+            const v = Number(e.target.value);
+            if (valSfx) valSfx.innerText = `${v}%`;
+            playSfx('setVolume', 'sfx', v);
+        });
+    }
+
+    if (muteBtn) {
+        muteBtn.addEventListener('click', () => {
+            playSfx('toggleMute');
+            syncUI();
+            playSfx('playClick');
+        });
+    }
+
+    if (testSfxBtn) {
+        testSfxBtn.addEventListener('click', () => {
+            playSfx('playDiceResult', true, false);
+        });
+    }
+})();
