@@ -109,7 +109,7 @@ body {
     align-items: stretch;
 }
 
-/* 좌측: 상대 플레이어 컬럼 (빈 공간 최소화 + 보유자금 상단 배치 + 패시브/보유 영역 확대) */
+/* 좌측: 상대 플레이어 컬럼 */
 .opponents-column {
     height: 100%;
     min-height: 0;
@@ -172,6 +172,13 @@ body {
     background: #fffdf5;
     border-color: #e67e22;
     box-shadow: 0 0 0 2px rgba(230, 126, 34, 0.35);
+}
+
+.opponent-card.bankrupted,
+.my-profile-card.bankrupted {
+    opacity: 0.62;
+    background: #f2f3f4;
+    border-color: #95a5a6;
 }
 
 .player-header-row {
@@ -243,7 +250,12 @@ body {
     border-color: #af7ac5;
 }
 
-/* 보유 자금 박스를 헤더 바로 아래로 올림 */
+.status-tag-pill.bankrupt {
+    background: #fadbd8;
+    color: #922b21;
+    border-color: #e74c3c;
+}
+
 .money-box {
     background: #fef9e7;
     border: 1.5px solid #f7dc6f;
@@ -265,7 +277,6 @@ body {
     color: #d35400;
 }
 
-/* 패시브·보유 영역을 넓게 확장 */
 .opp-aug-section {
     flex: 1;
     min-height: 0;
@@ -792,7 +803,7 @@ body {
     box-shadow: 0 3px 0 #b9770e;
 }
 
-/* 설정 팝업 (기존 모달 UI와 통일된 스타일) */
+/* 설정 팝업 */
 .settings-box-list {
     display: flex;
     flex-direction: column;

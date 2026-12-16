@@ -64,6 +64,6 @@ const AUGMENT_POOL = {
         { id: 'p_steal_land', tier: 'prism', kind: 'hold', name: '니땅내땅', desc: '상대가 소유 중인 땅 1개를 비용 없이 빼앗아 내 소유로 만듭니다.' },
         { id: 'p_light_barrier', tier: 'prism', kind: 'hold', name: '빛의 결계', desc: '사용 시 내가 받는 모든 불리한 효과를 2회 무효화하는 결계를 소환합니다.' },
         { id: 'p_toll_shift', tier: 'prism', kind: 'hold', name: '통행료 전가권', desc: '상대 땅 도착 시 원하는 상대 1명을 지목해 대신 통행료를 지불하게 합니다.' },
-        { id: 'p_miracle', tier: 'prism', kind: 'hold', name: '구사일생', weight: 0.025, desc: '게임당 1회 발동 가능. 파산 시 50만 원을 가지고 출발 지점에서 부활합니다.' }
+        { id: 'p_miracle', tier: 'prism', kind: 'hold', name: '구사일생', weight: 0.025, desc: '파산(보유 자금 0 이하) 시 부활 코인 1개를 소모해 50만 원을 가지고 출발 지점에서 부활합니다.' }
     ]
 };
