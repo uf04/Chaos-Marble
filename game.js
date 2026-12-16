@@ -54,6 +54,7 @@ let isBusy = false;
 let activeBoardScene = null;
 let redCarpetTiles = new Map();
 let miracleUsedPlayerIds = new Set();
+let miracleSelectedInGame = false;
 
 function hasPassive(player, passiveId) {
     return player.passives.some((a) => a.id === passiveId);
@@ -93,9 +94,10 @@ function getTileLineKey(tile) {
 }
 
 function getPropertyMultiplierBreakdown(tile, owner) {
-    if (!owner) return { multiplier: 1, reasons: [] };
+    if (!owner) return { multiplier: 1, reasons: [], lineMonopolized: false };
     let multiplier = 1;
     const reasons = [];
+    let lineMonopolized = false;
 
     if (tile.festivalMult && tile.festivalMult > 1) {
         multiplier *= tile.festivalMult;
@@ -110,10 +112,11 @@ function getPropertyMultiplierBreakdown(tile, owner) {
         const sameLineCount = getPlayerProperties(owner).filter((t) => getTileLineKey(t) === line).length;
         if (sameLineCount >= 2) {
             multiplier *= sameLineCount;
+            lineMonopolized = true;
             reasons.push(`라인독점 x${sameLineCount}`);
         }
     }
-    return { multiplier, reasons };
+    return { multiplier, reasons, lineMonopolized };
 }
 
 function calculatePropertyToll(tile, owner) {
@@ -379,6 +382,7 @@ socket.on('gameSessionSynced', ({ players }) => {
         gamePlayers = createInitialGamePlayers(players);
         currentTurnOrder = 1;
         miracleUsedPlayerIds.clear();
+        miracleSelectedInGame = false;
         redCarpetTiles.clear();
         renderSidePanels(gamePlayers);
         if (activeBoardScene) {
@@ -411,31 +415,31 @@ const AUGMENT_TILES = {
 };
 
 const PROPERTY_TILES = {
-    '1,0': { city: '방콕',       landmark: '왓아룬',     icon: 'wat_arun',     color: 0xfdebd0, border: 0xe67e22, price: 40 },
-    '2,0': { city: '하노이',     landmark: '하롱베이',   icon: 'halong_rock',  color: 0xd4efdf, border: 0x27ae60, price: 47 },
-    '3,0': { city: '마닐라',     landmark: '인트라무로스', icon: 'fort_arch',    color: 0xfdebd0, border: 0xe67e22, price: 52 },
-    '4,0': { city: '자카르타',   landmark: '모나스',     icon: 'monas_tower',  color: 0xfadbd8, border: 0xe74c3c, price: 61 },
-    '5,0': { city: '쿠알라',     landmark: '페트로나스', icon: 'twin_towers',  color: 0xd6eaf8, border: 0x2980b9, price: 67 },
-    '7,0': { city: '도쿄',       landmark: '도쿄타워',   icon: 'tokyo_tower',  color: 0xfadbd8, border: 0xe74c3c, price: 76 },
+    '1,0': { city: '방콕',       landmark: '왓아룬',     icon: 'wat_arun',     baseColor: 0xfdebd0, baseBorder: 0xe67e22, price: 40 },
+    '2,0': { city: '하노이',     landmark: '하롱베이',   icon: 'halong_rock',  baseColor: 0xd4efdf, baseBorder: 0x27ae60, price: 47 },
+    '3,0': { city: '마닐라',     landmark: '인트라무로스', icon: 'fort_arch',    baseColor: 0xfdebd0, baseBorder: 0xe67e22, price: 52 },
+    '4,0': { city: '자카르타',   landmark: '모나스',     icon: 'monas_tower',  baseColor: 0xfadbd8, baseBorder: 0xe74c3c, price: 61 },
+    '5,0': { city: '쿠알라',     landmark: '페트로나스', icon: 'twin_towers',  baseColor: 0xd6eaf8, baseBorder: 0x2980b9, price: 67 },
+    '7,0': { city: '도쿄',       landmark: '도쿄타워',   icon: 'tokyo_tower',  baseColor: 0xfadbd8, baseBorder: 0xe74c3c, price: 76 },
 
-    '8,1': { city: '베이징',     landmark: '자금성',     icon: 'palace_gate',  color: 0xf9e79f, border: 0xd4ac0d, price: 82 },
-    '8,2': { city: '타이베이',   landmark: '타이베이101', icon: 'taipei_101',   color: 0xd6eaf8, border: 0x2980b9, price: 91 },
-    '8,4': { city: '싱가포르',   landmark: '마리나베이', icon: 'marina_bay',   color: 0xd4efdf, border: 0x27ae60, price: 96 },
-    '8,6': { city: '홍콩',       landmark: '빅토리아피크', icon: 'peak_tower',   color: 0xe8daef, border: 0x8e44ad, price: 105 },
-    '8,7': { city: '시드니',     landmark: '오페라하우스', icon: 'opera_house',  color: 0xd6eaf8, border: 0x2980b9, price: 112 },
+    '8,1': { city: '베이징',     landmark: '자금성',     icon: 'palace_gate',  baseColor: 0xf9e79f, baseBorder: 0xd4ac0d, price: 82 },
+    '8,2': { city: '타이베이',   landmark: '타이베이101', icon: 'taipei_101',   baseColor: 0xd6eaf8, baseBorder: 0x2980b9, price: 91 },
+    '8,4': { city: '싱가포르',   landmark: '마리나베이', icon: 'marina_bay',   baseColor: 0xd4efdf, baseBorder: 0x27ae60, price: 96 },
+    '8,6': { city: '홍콩',       landmark: '빅토리아피크', icon: 'peak_tower',   baseColor: 0xe8daef, baseBorder: 0x8e44ad, price: 105 },
+    '8,7': { city: '시드니',     landmark: '오페라하우스', icon: 'opera_house',  baseColor: 0xd6eaf8, baseBorder: 0x2980b9, price: 112 },
 
-    '7,8': { city: '카이로',     landmark: '피라미드',   icon: 'pyramid',      color: 0xf9e79f, border: 0xd4ac0d, price: 118 },
-    '6,8': { city: '두바이',     landmark: '부르즈할리파', icon: 'burj_spire',   color: 0xfdebd0, border: 0xe67e22, price: 127 },
-    '5,8': { city: '이스탄불',   landmark: '블루모스크', icon: 'mosque_dome',  color: 0xd6eaf8, border: 0x2980b9, price: 132 },
-    '3,8': { city: '파리',       landmark: '에펠탑',     icon: 'eiffel_tower', color: 0xfadbd8, border: 0xe74c3c, price: 141 },
-    '2,8': { city: '로마',       landmark: '콜로세움',   icon: 'colosseum',    color: 0xfdebd0, border: 0xe67e22, price: 149 },
-    '1,8': { city: '런던',       landmark: '빅벤',       icon: 'big_ben',      color: 0xe8daef, border: 0x8e44ad, price: 155 },
+    '7,8': { city: '카이로',     landmark: '피라미드',   icon: 'pyramid',      baseColor: 0xf9e79f, baseBorder: 0xd4ac0d, price: 118 },
+    '6,8': { city: '두바이',     landmark: '부르즈할리파', icon: 'burj_spire',   baseColor: 0xfdebd0, baseBorder: 0xe67e22, price: 127 },
+    '5,8': { city: '이스탄불',   landmark: '블루모스크', icon: 'mosque_dome',  baseColor: 0xd6eaf8, baseBorder: 0x2980b9, price: 132 },
+    '3,8': { city: '파리',       landmark: '에펠탑',     icon: 'eiffel_tower', baseColor: 0xfadbd8, baseBorder: 0xe74c3c, price: 141 },
+    '2,8': { city: '로마',       landmark: '콜로세움',   icon: 'colosseum',    baseColor: 0xfdebd0, baseBorder: 0xe67e22, price: 149 },
+    '1,8': { city: '런던',       landmark: '빅벤',       icon: 'big_ben',      baseColor: 0xe8daef, baseBorder: 0x8e44ad, price: 155 },
 
-    '0,6': { city: '바르셀로나', landmark: '사그라다',   icon: 'sagrada',      color: 0xf9e79f, border: 0xd4ac0d, price: 163 },
-    '0,5': { city: '마드리드',   landmark: '왕궁',       icon: 'royal_palace', color: 0xfadbd8, border: 0xe74c3c, price: 171 },
-    '0,4': { city: '뉴욕',       landmark: '자유의여신', icon: 'liberty',      color: 0xd4efdf, border: 0x27ae60, price: 177 },
-    '0,2': { city: '리우',       landmark: '예수상',     icon: 'christ_statue',color: 0xd6eaf8, border: 0x2980b9, price: 185 },
-    '0,1': { city: '멕시코시티', landmark: '소칼로',     icon: 'aztec_step',   color: 0xd4efdf, border: 0x27ae60, price: 193 }
+    '0,6': { city: '바르셀로나', landmark: '사그라다',   icon: 'sagrada',      baseColor: 0xf9e79f, baseBorder: 0xd4ac0d, price: 163 },
+    '0,5': { city: '마드리드',   landmark: '왕궁',       icon: 'royal_palace', baseColor: 0xfadbd8, baseBorder: 0xe74c3c, price: 171 },
+    '0,4': { city: '뉴욕',       landmark: '자유의여신', icon: 'liberty',      baseColor: 0xd4efdf, baseBorder: 0x27ae60, price: 177 },
+    '0,2': { city: '리우',       landmark: '예수상',     icon: 'christ_statue',baseColor: 0xd6eaf8, baseBorder: 0x2980b9, price: 185 },
+    '0,1': { city: '멕시코시티', landmark: '소칼로',     icon: 'aztec_step',   baseColor: 0xd4efdf, baseBorder: 0x27ae60, price: 193 }
 };
 
 function buildOuterTiles32() {
@@ -459,7 +463,16 @@ function buildOuterTiles32() {
 
         const prop = PROPERTY_TILES[key];
         if (prop) {
-            return { ...tile, type: 'property', ...prop, ownerId: null, ownerColorPhaser: null, festivalMult: 1 };
+            return {
+                ...tile,
+                type: 'property',
+                ...prop,
+                color: prop.baseColor,
+                border: prop.baseBorder,
+                ownerId: null,
+                ownerColorPhaser: null,
+                festivalMult: 1
+            };
         }
 
         return {
@@ -471,6 +484,16 @@ function buildOuterTiles32() {
             textColor: '#7f8c8d'
         };
     });
+}
+
+function blendColorWithWhite(hexColor, whiteRatio = 0.72) {
+    const r = (hexColor >> 16) & 0xff;
+    const g = (hexColor >> 8) & 0xff;
+    const b = hexColor & 0xff;
+    const nr = Math.round(r + (255 - r) * whiteRatio);
+    const ng = Math.round(g + (255 - g) * whiteRatio);
+    const nb = Math.round(b + (255 - b) * whiteRatio);
+    return (nr << 16) | (ng << 8) | nb;
 }
 
 function drawStartLeftArrow(scene, cx, arrowY, cellSize) {
@@ -934,47 +957,43 @@ class ChaosBoardScene extends Phaser.Scene {
         });
     }
 
-    createMultiplierSignboard(tile, pos, multiplier, reasons) {
+    createMultiplierSignboard(tile, pos, multiplier, lineMonopolized = false) {
         const signContainer = this.add.container(pos.left + this.cellSize - 3, pos.top + 3);
-        const signW = Math.max(30, Math.min(42, this.cellSize * 0.52));
+        const signW = Math.max(30, Math.min(44, this.cellSize * 0.54));
         const signH = 16;
 
-        // 팻말 지지대/말뚝 느낌의 하단 꼬리
         const g = this.add.graphics();
         const isHighMult = multiplier >= 4;
-        const fillMain = isHighMult ? 0xe74c3c : 0xf1c40f;
-        const borderMain = isHighMult ? 0x922b21 : 0xd35400;
+        const fillMain = lineMonopolized ? 0x00bcd4 : (isHighMult ? 0xe74c3c : 0xf1c40f);
+        const borderMain = lineMonopolized ? 0x006064 : (isHighMult ? 0x922b21 : 0xd35400);
+        const glowColor = lineMonopolized ? 0x84ffff : 0xfff176;
 
-        // 반짝이는 외곽 글로우
-        g.fillStyle(0xfff176, 0.55);
+        g.fillStyle(glowColor, 0.6);
         g.fillRoundedRect(-signW - 3, -2, signW + 6, signH + 4, 7);
 
-        // 팻말 본체
         g.fillStyle(fillMain, 1);
         g.fillRoundedRect(-signW, 0, signW, signH, 5);
         g.lineStyle(2, borderMain, 1);
         g.strokeRoundedRect(-signW, 0, signW, signH, 5);
 
-        // 좌측 상단 반짝임 별
         const sparkle = this.add.graphics();
-        drawSparkleStar(sparkle, -signW + 3, 2, 4.5, 0xffffff, 1);
+        drawSparkleStar(sparkle, -signW + 3, 2, 4.8, 0xffffff, 1);
 
         const multText = this.add.text(-signW / 2, signH / 2, `x${multiplier}`, {
             fontFamily: 'Jua',
             fontSize: '12px',
-            color: isHighMult ? '#ffffff' : '#1f2d3d',
-            stroke: isHighMult ? '#641e16' : '#ffffff',
+            color: (isHighMult || lineMonopolized) ? '#ffffff' : '#1f2d3d',
+            stroke: (isHighMult || lineMonopolized) ? '#1a252f' : '#ffffff',
             strokeThickness: 2
         }).setOrigin(0.5);
 
         signContainer.add([g, sparkle, multText]);
 
-        // 팻말 반짝임 + 살짝 흔들림 애니메이션
         this.tweens.add({
             targets: signContainer,
-            scaleX: { from: 0.96, to: 1.12 },
-            scaleY: { from: 0.96, to: 1.12 },
-            duration: 580,
+            scaleX: { from: 0.96, to: 1.14 },
+            scaleY: { from: 0.96, to: 1.14 },
+            duration: 560,
             yoyo: true,
             repeat: -1,
             ease: 'Sine.easeInOut'
@@ -983,13 +1002,51 @@ class ChaosBoardScene extends Phaser.Scene {
         this.tweens.add({
             targets: sparkle,
             alpha: { from: 0.2, to: 1 },
-            duration: 420,
+            duration: 400,
             yoyo: true,
             repeat: -1,
             ease: 'Sine.easeInOut'
         });
 
         return signContainer;
+    }
+
+    drawLineMonopolyHighlight(tile, pos, ownerColorPhaser) {
+        const g = this.add.graphics();
+        const x = pos.left + 2;
+        const y = pos.top + 2;
+        const w = this.cellSize - 4;
+        const h = this.cellSize - 4;
+
+        // 라인 독점 시 네온 시안/골드 이중 엣지 및 연결 띠 이펙트
+        g.lineStyle(3.2, 0x00e5ff, 0.95);
+        g.strokeRoundedRect(x, y, w, h, 7);
+
+        g.fillStyle(0x00e5ff, 0.22);
+        if (tile.y === 0) {
+            g.fillRect(x, y + h - 6, w, 5);
+        } else if (tile.x === 8) {
+            g.fillRect(x + 1, y, 5, h);
+        } else if (tile.y === 8) {
+            g.fillRect(x, y + 1, w, 5);
+        } else if (tile.x === 0) {
+            g.fillRect(x + w - 6, y, 5, h);
+        }
+
+        const star = this.add.graphics();
+        drawSparkleStar(star, pos.left + 8, pos.top + 8, 5, ownerColorPhaser || 0x00e5ff, 1);
+        this.tweens.add({
+            targets: star,
+            alpha: { from: 0.25, to: 1 },
+            scaleX: { from: 0.85, to: 1.25 },
+            scaleY: { from: 0.85, to: 1.25 },
+            duration: 500,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.easeInOut'
+        });
+
+        return [g, star];
     }
 
     rebuildPropertyVisuals() {
@@ -1003,7 +1060,38 @@ class ChaosBoardScene extends Phaser.Scene {
             const pos = this.toPixel(tile.x, tile.y);
             const owner = tile.ownerId ? getPlayerById(tile.ownerId) : null;
 
-            // 1. 소유자 랜드마크 아이콘
+            // 소유자 여부에 따라 칸 배경색/테두리색 동기화 (니땅내땅 색 변경 & 레드 버튼 매각 원복)
+            if (owner) {
+                tile.color = blendColorWithWhite(owner.colorPhaser, 0.72);
+                tile.border = owner.colorPhaser;
+            } else {
+                tile.color = tile.baseColor;
+                tile.border = tile.baseBorder;
+            }
+
+            if (this.propertyDynamicLayer) {
+                const bgPatch = this.add.graphics();
+                bgPatch.fillStyle(tile.color, 1);
+                bgPatch.fillRoundedRect(pos.left + 1.5, pos.top + 1.5, this.cellSize - 3, this.cellSize - 3, 6);
+                bgPatch.lineStyle(owner ? 3.0 : 2.2, tile.border, 1);
+                bgPatch.strokeRoundedRect(pos.left + 1.5, pos.top + 1.5, this.cellSize - 3, this.cellSize - 3, 6);
+                this.propertyDynamicLayer.add(bgPatch);
+
+                const landmarkTxt = this.add.text(pos.centerX, pos.top + this.cellSize * 0.50, tile.landmark, {
+                    fontFamily: 'Jua',
+                    fontSize: '9.5px',
+                    color: '#34495e'
+                }).setOrigin(0.5);
+                this.propertyDynamicLayer.add(landmarkTxt);
+
+                const cityTxt = this.add.text(pos.centerX, pos.top + this.cellSize * 0.70, tile.city, {
+                    fontFamily: 'Jua',
+                    fontSize: '14.5px',
+                    color: '#1f2d3d'
+                }).setOrigin(0.5);
+                this.propertyDynamicLayer.add(cityTxt);
+            }
+
             if (tile.ownerId && tile.ownerColorPhaser && this.landmarkLayer) {
                 const lx = pos.centerX;
                 const ly = pos.top + this.cellSize * 0.22;
@@ -1011,7 +1099,6 @@ class ChaosBoardScene extends Phaser.Scene {
                 this.landmarkLayer.add(g);
             }
 
-            // 2. 하단 금액 표시: 미소유 시 '구매가', 소유 시 '통행료'
             if (this.propertyDynamicLayer) {
                 const isOwned = !!tile.ownerId;
                 const bottomValue = isOwned ? calculatePropertyToll(tile, owner) : tile.price;
@@ -1024,11 +1111,14 @@ class ChaosBoardScene extends Phaser.Scene {
                 }).setOrigin(0.5);
                 this.propertyDynamicLayer.add(bottomText);
 
-                // 3. 증강 효과 배율(x2 이상) 반짝이는 팻말 표시
                 if (isOwned && owner) {
-                    const { multiplier, reasons } = getPropertyMultiplierBreakdown(tile, owner);
+                    const { multiplier, lineMonopolized } = getPropertyMultiplierBreakdown(tile, owner);
+                    if (lineMonopolized) {
+                        const monoObjs = this.drawLineMonopolyHighlight(tile, pos, owner.colorPhaser);
+                        monoObjs.forEach((obj) => this.propertyDynamicLayer.add(obj));
+                    }
                     if (multiplier > 1) {
-                        const sign = this.createMultiplierSignboard(tile, pos, multiplier, reasons);
+                        const sign = this.createMultiplierSignboard(tile, pos, multiplier, lineMonopolized);
                         this.propertyDynamicLayer.add(sign);
                     }
                 }
@@ -1043,6 +1133,36 @@ class ChaosBoardScene extends Phaser.Scene {
     createPawnVisual(player) {
         const radius = Math.max(10, Math.min(15, this.cellSize * 0.19));
         const container = this.add.container(0, 0);
+
+        // 빛의 결계 활성 이펙트 (회전 링 + 빛나는 오라)
+        const barrierAura = this.add.graphics();
+        barrierAura.fillStyle(0x76ff03, 0.22);
+        barrierAura.fillCircle(0, 0, radius + 7);
+        barrierAura.lineStyle(2.4, 0x00e676, 0.95);
+        barrierAura.strokeCircle(0, 0, radius + 6);
+        barrierAura.lineStyle(2, 0xffffff, 0.9);
+        barrierAura.strokeArc(0, 0, radius + 9, 0, Math.PI * 0.65, false);
+        barrierAura.strokeArc(0, 0, radius + 9, Math.PI, Math.PI * 1.65, false);
+        barrierAura.setVisible(player.barrierCount > 0);
+
+        if (player.barrierCount > 0) {
+            this.tweens.add({
+                targets: barrierAura,
+                angle: 360,
+                duration: 2400,
+                repeat: -1,
+                ease: 'Linear'
+            });
+            this.tweens.add({
+                targets: barrierAura,
+                scaleX: { from: 0.95, to: 1.12 },
+                scaleY: { from: 0.95, to: 1.12 },
+                duration: 650,
+                yoyo: true,
+                repeat: -1,
+                ease: 'Sine.easeInOut'
+            });
+        }
 
         const shadow = this.add.graphics();
         shadow.fillStyle(0x000000, 0.25);
@@ -1068,7 +1188,7 @@ class ChaosBoardScene extends Phaser.Scene {
             strokeThickness: 2.5
         }).setOrigin(0.5);
 
-        container.add([shadow, body, shine, orderLabel]);
+        container.add([barrierAura, shadow, body, shine, orderLabel]);
         container.setDepth(30 + player.order);
         return container;
     }
@@ -1088,19 +1208,7 @@ class ChaosBoardScene extends Phaser.Scene {
     }
 
     refreshAllPawnPositions(skipPlayerId = null) {
-        gamePlayers.forEach((player) => {
-            if (player.id === skipPlayerId) return;
-            const container = this.pawnContainers.get(player.id);
-            if (!container) return;
-            const pos = this.getPawnWorldPosition(player);
-            this.tweens.add({
-                targets: container,
-                x: pos.x,
-                y: pos.y,
-                duration: 140,
-                ease: 'Sine.easeOut'
-            });
-        });
+        this.rebuildPawns();
     }
 
     movePlayerClockwise(player, steps, onComplete) {
@@ -1125,6 +1233,22 @@ class ChaosBoardScene extends Phaser.Scene {
 
         const stepOnce = () => {
             if (remaining <= 0) {
+                const finalIdx = player.tileIndex || 0;
+                // V.I.P 카펫: 그 위에서 멈추는 상대에게서만 100만 원 강탈
+                if (!isVipMover && redCarpetTiles.has(finalIdx)) {
+                    const vipOwnerId = redCarpetTiles.get(finalIdx);
+                    if (vipOwnerId && vipOwnerId !== player.id) {
+                        const vipOwner = getPlayerById(vipOwnerId);
+                        const stolen = Math.min(player.money, 100);
+                        if (stolen > 0 && vipOwner) {
+                            player.money -= stolen;
+                            vipOwner.money += stolen;
+                            carpetRobbed += stolen;
+                            playSfx('playTollPay');
+                            renderSidePanels(gamePlayers);
+                        }
+                    }
+                }
                 this.refreshAllPawnPositions();
                 if (onComplete) onComplete({ salaryReceived, carpetRobbed });
                 return;
@@ -1149,19 +1273,6 @@ class ChaosBoardScene extends Phaser.Scene {
             if (isVipMover) {
                 redCarpetTiles.set(nextIndex, player.id);
                 this.rebuildRedCarpets();
-            } else if (redCarpetTiles.has(nextIndex)) {
-                const vipOwnerId = redCarpetTiles.get(nextIndex);
-                if (vipOwnerId && vipOwnerId !== player.id) {
-                    const vipOwner = getPlayerById(vipOwnerId);
-                    const stolen = Math.min(player.money, 100);
-                    if (stolen > 0 && vipOwner) {
-                        player.money -= stolen;
-                        vipOwner.money += stolen;
-                        carpetRobbed += stolen;
-                        playSfx('playTollPay');
-                        renderSidePanels(gamePlayers);
-                    }
-                }
             }
 
             const targetTile = this.tiles32[nextIndex];
@@ -1326,18 +1437,6 @@ class ChaosBoardScene extends Phaser.Scene {
                         strokeThickness: 2
                     }).setOrigin(0.5);
                 }
-            } else if (isProperty) {
-                this.add.text(pos.centerX, pos.top + this.cellSize * 0.50, tile.landmark, {
-                    fontFamily: 'Jua',
-                    fontSize: '9.5px',
-                    color: '#34495e'
-                }).setOrigin(0.5);
-
-                this.add.text(pos.centerX, pos.top + this.cellSize * 0.70, tile.city, {
-                    fontFamily: 'Jua',
-                    fontSize: '14.5px',
-                    color: '#1f2d3d'
-                }).setOrigin(0.5);
             }
         });
 
@@ -1372,6 +1471,7 @@ function tryBlockNegativeEffect(targetPlayer, attackerName, effectLabel) {
     if (targetPlayer.barrierCount > 0) {
         targetPlayer.barrierCount -= 1;
         renderSidePanels(gamePlayers);
+        if (activeBoardScene) activeBoardScene.rebuildPawns();
         return `${targetPlayer.name}님의 [빛의 결계]가 ${attackerName}의 [${effectLabel}] 효과를 막아냈습니다! (남은 결계 ${targetPlayer.barrierCount}회)`;
     }
     const shieldIdx = targetPlayer.holds.findIndex((h) => h.id === 's_shield');
@@ -1384,6 +1484,7 @@ function tryBlockNegativeEffect(targetPlayer, attackerName, effectLabel) {
 }
 
 function isMiracleAvailableInPool() {
+    if (miracleSelectedInGame) return false;
     const alreadyHeld = gamePlayers.some((p) => p.holds.some((h) => h.id === 'p_miracle'));
     return !alreadyHeld;
 }
@@ -1467,6 +1568,10 @@ function openAugmentSelectionModal(player, tier, onDone, rerollsLeft = null) {
 }
 
 function applyChosenAugment(player, aug, onDone) {
+    if (aug.id === 'p_miracle') {
+        miracleSelectedInGame = true;
+    }
+
     if (aug.kind === 'instant') {
         executeInstantAugment(player, aug, onDone);
         return;
@@ -1714,9 +1819,12 @@ function executeInstantAugment(player, aug, onDone) {
                             }
                             chosenProp.ownerId = null;
                             chosenProp.ownerColorPhaser = null;
+                            chosenProp.color = chosenProp.baseColor;
+                            chosenProp.border = chosenProp.baseBorder;
                             chosenProp.festivalMult = 1;
                             playSfx('playTollPay');
                             activeBoardScene.rebuildPropertyVisuals();
+                            renderSidePanels(gamePlayers);
                             openTileModal({
                                 title: '💥 강제 매각 완료!',
                                 desc: `[${chosenProp.city}]의 소유권이 초기화되어 빈 땅이 되었습니다.`,
@@ -1866,6 +1974,7 @@ function useHoldAugment(holdIndex) {
             player.barrierCount += 2;
             playSfx('playAugmentSelect');
             renderSidePanels(gamePlayers);
+            if (activeBoardScene) activeBoardScene.rebuildPawns();
             openTileModal({
                 title: '✨ 빛의 결계 소환!',
                 desc: '내가 받는 모든 불리한 효과를 2회 무효화하는 결계가 활성화되었습니다.',
@@ -1909,12 +2018,14 @@ function useHoldAugment(holdIndex) {
                             }
                             chosenProp.ownerId = player.id;
                             chosenProp.ownerColorPhaser = player.colorPhaser;
+                            chosenProp.color = blendColorWithWhite(player.colorPhaser, 0.72);
+                            chosenProp.border = player.colorPhaser;
                             playSfx('playBuyLand');
                             activeBoardScene.rebuildPropertyVisuals();
                             renderSidePanels(gamePlayers);
                             openTileModal({
                                 title: '🎉 땅 강탈 성공!',
-                                desc: `[${chosenProp.city}]의 소유권이 ${player.name}님에게 넘어왔습니다!`,
+                                desc: `[${chosenProp.city}]의 소유권과 색상이 ${player.name}님에게 넘어왔습니다!`,
                                 actions: [{ label: '확인', variant: 'primary' }]
                             });
                         }
@@ -2001,7 +2112,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
     const { salaryReceived = 0, carpetRobbed = 0, isDouble = false, allowDouble = true } = moveMeta;
     const extraLines = [];
     if (salaryReceived > 0) extraLines.push(`(출발 통과 월급 +${salaryReceived}만 원 획득)`);
-    if (carpetRobbed > 0) extraLines.push(`(V.I.P 카펫에 걸려 -${carpetRobbed}만 원 강탈당함!)`);
+    if (carpetRobbed > 0) extraLines.push(`(V.I.P 카펫 위에서 멈춰 -${carpetRobbed}만 원 강탈당함!)`);
     if (allowDouble && isDouble) extraLines.push(`🎲 더블 달성! 확인 후 주사위를 한 번 더 굴릴 수 있습니다.`);
     const extraText = extraLines.length > 0 ? `\n${extraLines.join('\n')}` : '';
 
@@ -2104,6 +2215,8 @@ function handleTileLanding(player, tile, moveMeta = {}) {
                         player.money -= tile.price;
                         tile.ownerId = player.id;
                         tile.ownerColorPhaser = player.colorPhaser;
+                        tile.color = blendColorWithWhite(player.colorPhaser, 0.72);
+                        tile.border = player.colorPhaser;
                         playSfx('playBuyLand');
                         activeBoardScene.rebuildPropertyVisuals();
                         renderSidePanels(gamePlayers);
@@ -2162,21 +2275,21 @@ function handleTileLanding(player, tile, moveMeta = {}) {
         const baseToll = calculatePropertyToll(tile, owner);
         const ownerName = owner ? owner.name : '다른 플레이어';
 
-        const finishTollSettlement = (finalToll, note = '') => {
-            const actualPaid = Math.min(player.money, finalToll);
-            player.money -= actualPaid;
+        const finishTollSettlement = (finalToll, note = '', payer = player, shiftedToVictim = false) => {
+            const actualPaid = Math.min(payer.money, finalToll);
+            payer.money -= actualPaid;
             if (owner) owner.money += actualPaid;
             if (actualPaid > 0) playSfx('playTollPay');
 
-            if (player.money <= 0 && !miracleUsedPlayerIds.has(player.id)) {
-                const miracleIdx = player.holds.findIndex((h) => h.id === 'p_miracle');
+            if (payer.money <= 0 && !miracleUsedPlayerIds.has(payer.id)) {
+                const miracleIdx = payer.holds.findIndex((h) => h.id === 'p_miracle');
                 if (miracleIdx >= 0) {
-                    player.holds.splice(miracleIdx, 1);
-                    miracleUsedPlayerIds.add(player.id);
-                    player.money = 50;
+                    payer.holds.splice(miracleIdx, 1);
+                    miracleUsedPlayerIds.add(payer.id);
+                    payer.money = 50;
                     playSfx('playAugmentSelect');
-                    activeBoardScene.teleportPlayerToTile(player, 0, { grantLapSalary: false });
-                    note += `\n🔥 [구사일생] 발동! 50만 원을 가지고 출발 지점에서 부활했습니다!`;
+                    activeBoardScene.teleportPlayerToTile(payer, 0, { grantLapSalary: false });
+                    note += `\n🔥 ${payer.name}님의 [구사일생] 발동! 50만 원을 가지고 출발 지점에서 부활했습니다!`;
                 }
             }
 
@@ -2186,7 +2299,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
             const takeoverCost = Math.round(tile.price * 0.5);
             const postActions = [];
 
-            if (takeoverIdx >= 0 && player.money >= takeoverCost) {
+            if (!shiftedToVictim && takeoverIdx >= 0 && player.money >= takeoverCost) {
                 postActions.push({
                     label: `이게 왜 니 땅이야! 인수 (${takeoverCost}만)`,
                     variant: 'warning',
@@ -2196,6 +2309,8 @@ function handleTileLanding(player, tile, moveMeta = {}) {
                         if (owner) owner.money += takeoverCost;
                         tile.ownerId = player.id;
                         tile.ownerColorPhaser = player.colorPhaser;
+                        tile.color = blendColorWithWhite(player.colorPhaser, 0.72);
+                        tile.border = player.colorPhaser;
                         playSfx('playBuyLand');
                         activeBoardScene.rebuildPropertyVisuals();
                         renderSidePanels(gamePlayers);
@@ -2214,13 +2329,17 @@ function handleTileLanding(player, tile, moveMeta = {}) {
                 onClick: () => completeTurnStep(player, {
                     allowDouble,
                     isDouble,
-                    statusMsg: allowDouble && isDouble ? '' : `${player.name} → ${ownerName} 통행료 ${actualPaid}만 지불`
+                    statusMsg: allowDouble && isDouble ? '' : `${payer.name} → ${ownerName} 통행료 ${actualPaid}만 지불`
                 })
             });
 
+            const payerDesc = shiftedToVictim
+                ? `${payer.name}님이 대신 통행료 ${actualPaid}만 원을 지불했습니다. (${player.name}님 지불액 0원)`
+                : `${ownerName}님 소유의 [${tile.city}]에 도착했습니다.\n지불 통행료: ${actualPaid}만 원`;
+
             openTileModal({
                 title: `💸 통행료 정산 (${tile.city})`,
-                desc: `${ownerName}님 소유의 [${tile.city}]에 도착했습니다.\n지불 통행료: ${actualPaid}만 원${note}${extraText}`,
+                desc: `${payerDesc}${note}${extraText}`,
                 actions: postActions
             });
         };
@@ -2239,9 +2358,9 @@ function handleTileLanding(player, tile, moveMeta = {}) {
                     const devilIdx = owner ? owner.holds.findIndex((h) => h.id === 'g_devil') : -1;
                     if (devilIdx >= 0) {
                         owner.holds.splice(devilIdx, 1);
-                        finishTollSettlement(baseToll, `\n😈 ${ownerName}님의 [악마 카드]로 천사 카드가 무효화되었습니다!`);
+                        finishTollSettlement(baseToll, `\n😈 ${ownerName}님의 [악마 카드]로 천사 카드가 무효화되었습니다!`, player, false);
                     } else {
-                        finishTollSettlement(0, `\n😇 [천사 카드]로 통행료가 면제되었습니다!`);
+                        finishTollSettlement(0, `\n😇 [천사 카드]로 통행료가 면제되었습니다!`, player, false);
                     }
                 }
             });
@@ -2253,7 +2372,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
                 variant: 'warning',
                 onClick: () => {
                     player.holds.splice(halfIdx, 1);
-                    finishTollSettlement(Math.round(baseToll * 0.5), `\n🎟️ [통행료 할인] 적용!`);
+                    finishTollSettlement(Math.round(baseToll * 0.5), `\n🎟️ [통행료 할인] 적용!`, player, false);
                 }
             });
         }
@@ -2268,22 +2387,9 @@ function handleTileLanding(player, tile, moveMeta = {}) {
                         player.holds.splice(shiftIdx, 1);
                         const blocked = tryBlockNegativeEffect(victim, player.name, '통행료 전가권');
                         if (blocked) {
-                            finishTollSettlement(baseToll, `\n${blocked}`);
+                            finishTollSettlement(baseToll, `\n${blocked}`, player, false);
                         } else {
-                            const shiftedPaid = Math.min(victim.money, baseToll);
-                            victim.money -= shiftedPaid;
-                            if (owner) owner.money += shiftedPaid;
-                            if (shiftedPaid > 0) playSfx('playTollPay');
-                            renderSidePanels(gamePlayers);
-                            openTileModal({
-                                title: '👉 통행료 전가 완료!',
-                                desc: `${victim.name}님이 대신 통행료 ${shiftedPaid}만 원을 지불했습니다!`,
-                                actions: [{
-                                    label: allowDouble && isDouble ? '한 번 더 굴리기' : '확인',
-                                    variant: 'primary',
-                                    onClick: () => completeTurnStep(player, { allowDouble, isDouble })
-                                }]
-                            });
+                            finishTollSettlement(baseToll, `\n👉 [통행료 전가권] 발동! ${player.name} 대신 ${victim.name}님이 지불합니다.`, victim, true);
                         }
                     }
                 });
@@ -2294,7 +2400,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
             tollActions.push({
                 label: `그냥 지불 (${baseToll}만)`,
                 variant: 'secondary',
-                onClick: () => finishTollSettlement(baseToll)
+                onClick: () => finishTollSettlement(baseToll, '', player, false)
             });
 
             openTileModal({
@@ -2303,7 +2409,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
                 actions: tollActions
             });
         } else {
-            finishTollSettlement(baseToll);
+            finishTollSettlement(baseToll, '', player, false);
         }
         return;
     }

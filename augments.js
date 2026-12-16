@@ -59,11 +59,11 @@ const AUGMENT_POOL = {
         { id: 'p_jail_relay', tier: 'prism', kind: 'instant', name: '감옥 릴레이', desc: '원하는 상대 1명을 감옥으로 보냅니다. 탈출 시 다음 순서 플레이어가 감옥에 갇히며 모든 상대가 1회씩 갇히면 종료됩니다.' },
         { id: 'p_transfer_magic', tier: 'prism', kind: 'instant', name: '전이 마법', desc: '즉시 모든 상대 플레이어를 내 소유 가장 비싼 땅으로 강제 소환합니다.' },
         { id: 'p_chaos_king', tier: 'prism', kind: 'passive', name: '혼돈의 부동산왕', desc: '내 모든 땅의 통행료가 2배 증가합니다.' },
-        { id: 'p_vip', tier: 'prism', kind: 'passive', name: 'V.I.P', desc: '이번 턴 내가 이동한 동선에 내 색상의 카펫을 깔아, 그 위를 지나거나 멈추는 상대에게서 100만 원을 강탈합니다.' },
+        { id: 'p_vip', tier: 'prism', kind: 'passive', name: 'V.I.P', desc: '이번 턴 내가 이동한 동선에 내 색상의 카펫을 깔아, 그 위에서 멈추는 상대에게서 100만 원을 강탈합니다.' },
         { id: 'p_line_mono', tier: 'prism', kind: 'passive', name: '라인 독점', desc: '보유 중인 같은 라인(상,하,좌,우)의 땅 개수(n)만큼 그 라인 모든 땅의 통행료가 x(n)배가 됩니다.' },
         { id: 'p_steal_land', tier: 'prism', kind: 'hold', name: '니땅내땅', desc: '상대가 소유 중인 땅 1개를 비용 없이 빼앗아 내 소유로 만듭니다.' },
         { id: 'p_light_barrier', tier: 'prism', kind: 'hold', name: '빛의 결계', desc: '사용 시 내가 받는 모든 불리한 효과를 2회 무효화하는 결계를 소환합니다.' },
         { id: 'p_toll_shift', tier: 'prism', kind: 'hold', name: '통행료 전가권', desc: '상대 땅 도착 시 원하는 상대 1명을 지목해 대신 통행료를 지불하게 합니다.' },
-        { id: 'p_miracle', tier: 'prism', kind: 'hold', name: '구사일생', weight: 0.25, desc: '게임당 1회 발동 가능. 파산 시 50만 원을 가지고 출발 지점에서 부활합니다.' }
+        { id: 'p_miracle', tier: 'prism', kind: 'hold', name: '구사일생', weight: 0.025, desc: '게임당 1회 발동 가능. 파산 시 50만 원을 가지고 출발 지점에서 부활합니다.' }
     ]
 };
