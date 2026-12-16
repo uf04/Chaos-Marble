@@ -1189,6 +1189,7 @@ class ChaosBoardScene extends Phaser.Scene {
             }
 
             if (owner) {
+                tile.ownerColorPhaser = owner.colorPhaser;
                 tile.color = blendColorWithWhite(owner.colorPhaser, 0.72);
                 tile.border = owner.colorPhaser;
             } else {
@@ -1223,6 +1224,7 @@ class ChaosBoardScene extends Phaser.Scene {
                 const lx = pos.centerX;
                 const ly = pos.top + this.cellSize * 0.22;
                 const g = drawOwnedLandmarkGraphic(this, tile.icon, lx, ly, tile.ownerColorPhaser, iconScale);
+                g.setDepth(26);
                 this.landmarkLayer.add(g);
             }
 
@@ -1582,11 +1584,12 @@ class ChaosBoardScene extends Phaser.Scene {
         this.carpetLayer.setDepth(15);
         this.rebuildRedCarpets();
 
-        this.landmarkLayer = this.add.layer();
-        this.landmarkLayer.setDepth(20);
-
         this.propertyDynamicLayer = this.add.layer();
-        this.propertyDynamicLayer.setDepth(24);
+        this.propertyDynamicLayer.setDepth(20);
+
+        this.landmarkLayer = this.add.layer();
+        this.landmarkLayer.setDepth(26);
+
         this.rebuildPropertyVisuals();
 
         this.pawnLayer = this.add.layer();
