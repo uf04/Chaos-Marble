@@ -262,7 +262,9 @@ function updateTurnBanner(extraText = '') {
 
     rollBtn.classList.remove('door-mode');
 
-    const turnPrefix = `[${currentRoundTurn}턴 · ${getRoulettePhaseLabel()}] `;
+    const roundNum = typeof currentRoundTurn !== 'undefined' ? currentRoundTurn : 1;
+    const phaseLabel = typeof getRoulettePhaseLabel === 'function' ? getRoulettePhaseLabel() : '노말 상태';
+    const turnPrefix = `[${roundNum}턴 · ${phaseLabel}] `;
 
     if (extraText) {
         banner.innerText = extraText.startsWith('[') ? extraText : `${turnPrefix}${extraText}`;
@@ -275,8 +277,8 @@ function updateTurnBanner(extraText = '') {
     } else {
         const buffTags = [];
         if (turnPlayer.nextRollDouble) buffTags.push('확정 더블');
-        if (turnPlayer.nextRollTriple || isRouletteTripleDice()) buffTags.push('주사위 3개');
-        if (isRouletteReverseMove()) buffTags.push('역주행');
+        if (turnPlayer.nextRollTriple || (typeof isRouletteTripleDice === 'function' && isRouletteTripleDice())) buffTags.push('주사위 3개');
+        if (typeof isRouletteReverseMove === 'function' && isRouletteReverseMove()) buffTags.push('역주행');
         const buffStr = buffTags.length > 0 ? ` [${buffTags.join(', ')}]` : '';
         banner.innerText = `${turnPrefix}${turnPlayer.order}순서(${turnPlayer.name}) 턴${buffStr} · 주사위를 굴려주세요`;
     }
