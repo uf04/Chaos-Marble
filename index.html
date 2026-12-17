@@ -29,9 +29,10 @@
         .btn-enter { background-color: #2ecc71; box-shadow: 0 6px 0 #27ae60, 0 10px 15px rgba(0,0,0,0.2); text-shadow: 2px 2px 0px #27ae60; }
         .btn-create { background-color: #e74c3c; box-shadow: 0 6px 0 #c0392b, 0 10px 15px rgba(0,0,0,0.2); text-shadow: 2px 2px 0px #c0392b; }
         .btn-join { background-color: #1abc9c; box-shadow: 0 6px 0 #16a085, 0 10px 15px rgba(0,0,0,0.2); text-shadow: 2px 2px 0px #16a085; }
+        .btn-solo { background-color: #3498db; box-shadow: 0 6px 0 #2980b9, 0 10px 15px rgba(0,0,0,0.2); text-shadow: 2px 2px 0px #2980b9; }
         .btn-start { background-color: #2ecc71; box-shadow: 0 6px 0 #27ae60, 0 10px 15px rgba(0,0,0,0.2); text-shadow: 2px 2px 0px #27ae60; margin-top: 20px; }
         .btn-ready { background-color: #f39c12; box-shadow: 0 6px 0 #d35400, 0 10px 15px rgba(0,0,0,0.2); text-shadow: 2px 2px 0px #d35400; margin-top: 20px; }
-        
+
         .room-code-badge { background-color: #fffaf0; border: 4px solid #e74c3c; border-radius: 25px; padding: 15px 40px; font-size: 40px; color: #c0392b; margin-bottom: 40px; box-shadow: 0 8px 15px rgba(0,0,0,0.1); text-shadow: 1px 1px 0 rgba(0,0,0,0.1); }
         .player-slots { display: flex; gap: 25px; margin-bottom: 30px; }
         .player-slot { width: 180px; height: 230px; background-color: rgba(255, 255, 255, 0.7); border: 5px solid #f39c12; border-radius: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; box-shadow: inset 0 0 15px rgba(0,0,0,0.05), 0 5px 10px rgba(0,0,0,0.05); transition: all 0.3s; }
@@ -66,9 +67,10 @@
         </div>
 
         <div id="page-2" class="page-container hidden">
-            <h1 class="game-logo" style="font-size: 80px; margin-bottom: 40px;">카오스 <span>마블</span></h1>
+            <h1 class="game-logo" style="font-size: 80px; margin-bottom: 32px;">카오스 <span>마블</span></h1>
             <button class="action-btn btn-create" onclick="createRoom()">방 만들기</button>
             <button class="action-btn btn-join" onclick="joinRoom()">방 참여하기</button>
+            <button class="action-btn btn-solo" onclick="startSoloMode()">1인 모드</button>
         </div>
 
         <div id="page-how-to" class="page-container hidden">
@@ -85,7 +87,7 @@
 
         <div id="page-lobby" class="page-container hidden">
             <div class="room-code-badge" id="display-room-code">ROOM CODE: </div>
-            
+
             <div class="player-slots">
                 <div class="player-slot" id="slot-0">
                     <div class="status-text" id="status-0"></div>
@@ -130,12 +132,18 @@
     </div>
 
     <script>
-        // 본인의 코드스페이스 포트 3000 Forwarded 주소를 넣어주세요.
         const SERVER_URL = 'https://special-space-xylophone-69wvp64wvp95hrj74-3000.app.github.dev';
         sessionStorage.setItem('chaosMarbleServerUrl', SERVER_URL);
 
-        const socket = io(SERVER_URL);
+        const BOT_NAMES = ['AI 민수', 'AI 지훈', 'AI 현우'];
+        const socket = io(SERVER_URL, { autoConnect: false });
         let myRoomCode = "";
+
+        function ensureSocketConnected() {
+            if (!socket.connected) {
+                socket.connect();
+            }
+        }
 
         socket.on('errorMsg', (msg) => {
             alert(msg);
@@ -196,7 +204,6 @@
             }
         });
 
-        // 방장이 시작 버튼을 누르면 방 전체 인원이 game.html로 이동
         socket.on('gameStarted', ({ roomCode, players }) => {
             sessionStorage.setItem('chaosMarbleRoomCode', roomCode);
             sessionStorage.setItem('chaosMarblePlayers', JSON.stringify(players));
@@ -219,19 +226,34 @@
         }
 
         function createRoom() {
-            const nickname = sessionStorage.getItem('chaosMarbleNickname');
+            const nickname = sessionStorage.getItem('chaosMarbleNickname') || '플레이어';
+            ensureSocketConnected();
             socket.emit('createRoom', nickname);
         }
 
         function joinRoom() {
-            const nickname = sessionStorage.getItem('chaosMarbleNickname');
+            const nickname = sessionStorage.getItem('chaosMarbleNickname') || '플레이어';
             const code = prompt("참여할 방 코드를 입력하세요:");
             if (code) {
+                ensureSocketConnected();
                 socket.emit('joinRoom', { roomCode: code, nickname: nickname });
             }
         }
 
+        function startSoloMode() {
+            const nickname = (document.getElementById('nickname').value || sessionStorage.getItem('chaosMarbleNickname') || '플레이어').trim();
+            sessionStorage.setItem('chaosMarbleNickname', nickname);
+            sessionStorage.setItem('chaosMarbleRoomCode', 'SOLO-AI');
+            sessionStorage.setItem('chaosMarbleIsHost', 'true');
+            sessionStorage.setItem('chaosMarblePlayers', JSON.stringify([
+                { name: nickname, isHost: true, isBot: false },
+                ...BOT_NAMES.map((name) => ({ name, isHost: false, isBot: true }))
+            ]));
+            window.location.href = 'game.html';
+        }
+
         function toggleReady() {
+            ensureSocketConnected();
             socket.emit('toggleReady', myRoomCode);
             const btn = document.getElementById('btn-client-ready');
             if (btn.innerText === "게임 준비") {
@@ -247,6 +269,7 @@
 
         function startGame() {
             if (!myRoomCode) return;
+            ensureSocketConnected();
             socket.emit('startGame', myRoomCode);
         }
     </script>

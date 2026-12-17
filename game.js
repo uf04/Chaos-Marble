@@ -1,9 +1,13 @@
 const SERVER_URL = sessionStorage.getItem('chaosMarbleServerUrl') || 'http://localhost:3000';
-const roomCode = sessionStorage.getItem('chaosMarbleRoomCode') || 'TEST';
+const roomCode = String(sessionStorage.getItem('chaosMarbleRoomCode') || 'SOLO-AI').trim().toUpperCase();
 const myNickname = sessionStorage.getItem('chaosMarbleNickname') || '플레이어';
 const savedPlayers = JSON.parse(sessionStorage.getItem('chaosMarblePlayers') || '[]');
+const SOLO_AI_MODE = true;
 
-document.getElementById('hud-room-code').innerText = `ROOM: ${roomCode}`;
+const hudRoomEl = document.getElementById('hud-room-code');
+if (hudRoomEl) {
+    hudRoomEl.innerText = `1인 모드 · ${roomCode}`;
+}
 
 function playSfx(methodName, ...args) {
     try {
@@ -14,23 +18,29 @@ function playSfx(methodName, ...args) {
 }
 
 function createInitialGamePlayers(rawPlayers) {
-    const baseList = rawPlayers.length > 0
+    const baseList = Array.isArray(rawPlayers) && rawPlayers.length > 0
         ? rawPlayers
         : [
-            { name: myNickname, isHost: true },
-            { name: '민수', isHost: false },
-            { name: '지훈', isHost: false },
-            { name: '현우', isHost: false }
+            { name: myNickname, isHost: true, isBot: false },
+            { name: 'AI 민수', isHost: false, isBot: true },
+            { name: 'AI 지훈', isHost: false, isBot: true },
+            { name: 'AI 현우', isHost: false, isBot: true }
         ];
 
-    const startingMoney = getStartingMoneyByCount(baseList.length);
+    const startingMoney = typeof getStartingMoneyByCount === 'function'
+        ? getStartingMoneyByCount(baseList.length)
+        : 300;
 
     return baseList.map((p, idx) => {
-        const palette = PLAYER_COLORS[idx % PLAYER_COLORS.length];
+        const palette = (typeof PLAYER_COLORS !== 'undefined' && Array.isArray(PLAYER_COLORS))
+            ? PLAYER_COLORS[idx % PLAYER_COLORS.length]
+            : { hex: '#3498db', phaser: 0x3498db };
+        const isHuman = idx === 0 || (!p.isBot && String(p.name || '').trim() === String(myNickname || '').trim());
         return {
             id: `p_${idx + 1}`,
-            name: p.name,
-            isHost: !!p.isHost,
+            name: p.name || (isHuman ? myNickname : `AI 봇${idx}`),
+            isHost: idx === 0,
+            isBot: SOLO_AI_MODE ? !isHuman : !!p.isBot,
             order: idx + 1,
             colorHex: palette.hex,
             colorPhaser: palette.phaser,
@@ -52,7 +62,7 @@ function createInitialGamePlayers(rawPlayers) {
 }
 
 let gamePlayers = createInitialGamePlayers(savedPlayers);
-let currentTurnOrder = 1;
+let currentTurnOrder = gamePlayers[0] ? gamePlayers[0].order : 1;
 let isBusy = false;
 let isGameOver = false;
 let activeBoardScene = null;
@@ -60,8 +70,109 @@ let redCarpetTiles = new Map();
 let miracleUsedPlayerIds = new Set();
 let miracleSelectedInGame = false;
 
+// =========================================================
+// 🤖 AI(컴퓨터) 1인 모드 자동 행동 헬퍼
+// =========================================================
+function isBotPlayer(player) {
+    return !!(player && player.isBot);
+}
+
+function getBotDelay(ms = 750) {
+    return ms;
+}
+
+function scheduleBotModalAction({ actions = [], doorTiles = null, augChoices = null }) {
+    if (!SOLO_AI_MODE || isGameOver) return;
+    const turnPlayer = getCurrentTurnPlayer();
+    if (!isBotPlayer(turnPlayer)) return;
+
+    setTimeout(() => {
+        if (!modalEl.classList.contains('open') || isGameOver) return;
+
+        // 1. 증강 선택 -> 랜덤
+        if (Array.isArray(augChoices) && augChoices.length > 0) {
+            const pick = augChoices[Math.floor(Math.random() * augChoices.length)];
+            closeTileModal();
+            playSfx('playAugmentSelect');
+            if (pick && typeof pick.onSelect === 'function') pick.onSelect(pick);
+            return;
+        }
+
+        // 2. 타일 선택 -> 어디로든 문은 프리즘 증강 칸(0,3) 또는 카오스 룰렛 칸(8,8) 둘 중 하나, 그 외는 랜덤
+        if (Array.isArray(doorTiles) && doorTiles.length > 0) {
+            const isDoorSelect = modalTitleEl.innerText.includes('어디로든 문');
+            let targetList = doorTiles;
+            if (isDoorSelect) {
+                const doorTargets = doorTiles.filter(
+                    (t) => (t.x === 0 && t.y === 3) || (t.x === 8 && t.y === 8) || t.tier === 'prism' || t.cornerKey === 'roulette'
+                );
+                if (doorTargets.length > 0) {
+                    targetList = doorTargets;
+                }
+            }
+            const pick = targetList[Math.floor(Math.random() * targetList.length)];
+            closeTileModal();
+            playSfx('playClick');
+            if (pick && typeof pick.onSelect === 'function') pick.onSelect(pick);
+            return;
+        }
+
+        // 3. 버튼 선택 -> 땅 구매는 무조건 구매, 나머지는 랜덤
+        if (Array.isArray(actions) && actions.length > 0) {
+            const buyBtn = actions.find((a) => a && typeof a.label === 'string' && a.label.startsWith('구매 ('));
+            const chosen = buyBtn || actions[Math.floor(Math.random() * actions.length)];
+            closeTileModal();
+            playSfx('playClick');
+            if (chosen && typeof chosen.onClick === 'function') chosen.onClick();
+        }
+    }, getBotDelay(750));
+}
+
+function triggerBotTurnIfNeeded() {
+    if (!SOLO_AI_MODE || isBusy || isGameOver || !activeBoardScene) return;
+    const turnPlayer = getCurrentTurnPlayer();
+    if (!isBotPlayer(turnPlayer) || turnPlayer.bankrupted) return;
+
+    setTimeout(() => {
+        if (isBusy || isGameOver || modalEl.classList.contains('open')) return;
+        const current = getCurrentTurnPlayer();
+        if (!isBotPlayer(current) || current.bankrupted) return;
+
+        if (current.pendingDoor) {
+            playSfx('playClick');
+            openPendingDoorSelector(current);
+            return;
+        }
+        rollDiceForActivePlayer();
+    }, getBotDelay(800));
+}
+
 function getAlivePlayers() {
-    return gamePlayers.filter((p) => !p.bankrupted);
+    if (!Array.isArray(gamePlayers)) return [];
+    return gamePlayers.filter((p) => p && !p.bankrupted);
+}
+
+function getCurrentTurnPlayer() {
+    if (!Array.isArray(gamePlayers) || gamePlayers.length === 0) return null;
+    const alive = getAlivePlayers();
+    const found = alive.find((p) => Number(p.order) === Number(currentTurnOrder));
+    if (found) return found;
+    const fallback = alive[0] || gamePlayers[0];
+    if (fallback && Number(currentTurnOrder) !== Number(fallback.order)) {
+        currentTurnOrder = fallback.order;
+    }
+    return fallback;
+}
+
+function isMyTurnNow() {
+    const turnPlayer = getCurrentTurnPlayer();
+    if (!turnPlayer || turnPlayer.bankrupted) return false;
+    if (SOLO_AI_MODE) return !isBotPlayer(turnPlayer);
+    return String(turnPlayer.name || '').trim() === String(myNickname || '').trim();
+}
+
+function getPlayerById(playerId) {
+    return gamePlayers.find((p) => p.id === playerId) || null;
 }
 
 function releasePlayerProperties(player) {
@@ -171,28 +282,18 @@ function checkWinnerIfSingleSurvivor() {
 }
 
 function hasPassive(player, passiveId) {
-    return player.passives.some((a) => a.id === passiveId);
+    return (player.passives || []).some((a) => a.id === passiveId);
 }
 
 function getPlayerSalary(player) {
     if (hasPassive(player, 'g_promotion')) return 150;
     if (hasPassive(player, 's_worker')) return 120;
-    return BASE_SALARY;
+    return typeof BASE_SALARY !== 'undefined' ? BASE_SALARY : 100;
 }
 
 function getPropertyPurchasePrice(tile) {
     const rate = typeof getRoulettePropertyDiscountRate === 'function' ? getRoulettePropertyDiscountRate() : 0;
     return Math.max(1, Math.round(tile.price * (1 - rate)));
-}
-
-function getCurrentTurnPlayer() {
-    const found = gamePlayers.find((p) => p.order === currentTurnOrder);
-    if (found && !found.bankrupted) return found;
-    return getAlivePlayers()[0] || gamePlayers[0];
-}
-
-function getPlayerById(playerId) {
-    return gamePlayers.find((p) => p.id === playerId) || null;
 }
 
 function getPlayerProperties(player) {
@@ -260,11 +361,14 @@ function updateTurnBanner(extraText = '') {
     const banner = document.getElementById('hud-turn-status');
     const rollBtn = document.getElementById('btn-roll-dice');
 
+    if (!turnPlayer || !banner || !rollBtn) return;
+
     rollBtn.classList.remove('door-mode');
 
     const roundNum = typeof currentRoundTurn !== 'undefined' ? currentRoundTurn : 1;
     const phaseLabel = typeof getRoulettePhaseLabel === 'function' ? getRoulettePhaseLabel() : '노말 상태';
     const turnPrefix = `[${roundNum}턴 · ${phaseLabel}] `;
+    const myTurn = isMyTurnNow();
 
     if (extraText) {
         banner.innerText = extraText.startsWith('[') ? extraText : `${turnPrefix}${extraText}`;
@@ -280,7 +384,7 @@ function updateTurnBanner(extraText = '') {
         if (turnPlayer.nextRollTriple || (typeof isRouletteTripleDice === 'function' && isRouletteTripleDice())) buffTags.push('주사위 3개');
         if (typeof isRouletteReverseMove === 'function' && isRouletteReverseMove()) buffTags.push('역주행');
         const buffStr = buffTags.length > 0 ? ` [${buffTags.join(', ')}]` : '';
-        banner.innerText = `${turnPrefix}${turnPlayer.order}순서(${turnPlayer.name}) 턴${buffStr} · 주사위를 굴려주세요`;
+        banner.innerText = `${turnPrefix}${turnPlayer.order}순서(${turnPlayer.name}) 턴${buffStr}${myTurn ? ' · 주사위를 굴려주세요' : ' · AI 턴 진행 중'}`;
     }
 
     if (turnPlayer.pendingDoor) {
@@ -289,10 +393,10 @@ function updateTurnBanner(extraText = '') {
     } else if (turnPlayer.jailTurns > 0) {
         rollBtn.innerText = `탈출 주사위 굴리기 (${turnPlayer.jailTurns}턴 남음)`;
     } else {
-        rollBtn.innerText = '주사위 굴리기';
+        rollBtn.innerText = myTurn ? '주사위 굴리기' : `${turnPlayer.name} 진행 중`;
     }
 
-    rollBtn.disabled = isBusy || isGameOver;
+    rollBtn.disabled = isBusy || isGameOver || !myTurn;
 }
 
 function renderOpponentSlot(opp) {
@@ -300,13 +404,16 @@ function renderOpponentSlot(opp) {
         return `<div class="opponent-slot empty-slot" aria-hidden="true"></div>`;
     }
 
+    const passives = Array.isArray(opp.passives) ? opp.passives : [];
+    const holds = Array.isArray(opp.holds) ? opp.holds : [];
     const isTurn = !opp.bankrupted && opp.order === currentTurnOrder;
-    const passivesHtml = opp.passives.length > 0
-        ? opp.passives.map((p) => `<span class="passive-mini-tag" title="${p.name}: ${p.desc}">${p.name}</span>`).join('')
+
+    const passivesHtml = passives.length > 0
+        ? passives.map((p) => `<span class="passive-mini-tag" title="${p.name}: ${p.desc}">${p.name}</span>`).join('')
         : `<span class="empty-aug-hint">장착된 패시브 없음</span>`;
 
-    const secretHoldsHtml = opp.holds.length > 0
-        ? opp.holds.map((aug) => `
+    const secretHoldsHtml = holds.length > 0
+        ? holds.map((aug) => `
             <div class="secret-aug-chip ${aug.tier}" title="${AUGMENT_TIER_LABEL[aug.tier]} 보유 증강 (비공개)">?</div>
         `).join('')
         : `<span class="empty-aug-hint">보유 카드 없음</span>`;
@@ -331,15 +438,15 @@ function renderOpponentSlot(opp) {
                 </div>
                 <div class="money-box">
                     <span class="money-label">보유 자금</span>
-                    <span class="money-value">${opp.bankrupted ? '파산 탈락' : `${opp.money.toLocaleString()}만`}</span>
+                    <span class="money-value">${opp.bankrupted ? '파산 탈락' : `${(opp.money || 0).toLocaleString()}만`}</span>
                 </div>
                 <div class="opp-aug-section">
                     <div class="secret-augments-row">
-                        <span class="secret-aug-label">패시브(${opp.passives.length}/2):</span>
+                        <span class="secret-aug-label">패시브(${passives.length}/2):</span>
                         ${passivesHtml}
                     </div>
                     <div class="secret-augments-row">
-                        <span class="secret-aug-label">보유(${opp.holds.length}/4):</span>
+                        <span class="secret-aug-label">보유(${holds.length}/4):</span>
                         ${secretHoldsHtml}
                     </div>
                 </div>
@@ -349,13 +456,16 @@ function renderOpponentSlot(opp) {
 }
 
 function renderSidePanels(players) {
+    if (!Array.isArray(players) || players.length === 0) return;
     const turnPlayer = getCurrentTurnPlayer();
-    const me = players.find((p) => p.name === myNickname) || players[0];
+    const me = players.find((p) => !p.isBot) || players[0];
     const opponents = players.filter((p) => p !== me).slice(0, 3);
 
     const myBadge = document.getElementById('my-pawn-badge');
-    myBadge.style.background = me.colorHex;
-    myBadge.innerText = me.order;
+    if (myBadge) {
+        myBadge.style.background = me.colorHex;
+        myBadge.innerText = me.order;
+    }
 
     const statusTags = [];
     if (me.bankrupted) statusTags.push('파산 탈락');
@@ -366,66 +476,81 @@ function renderSidePanels(players) {
     const statusSuffix = statusTags.length > 0 ? ` [${statusTags.join(', ')}]` : '';
 
     const myCardEl = document.getElementById('my-profile-card');
-    myCardEl.style.borderColor = me.colorHex;
-    myCardEl.classList.toggle('bankrupted', !!me.bankrupted);
+    if (myCardEl) {
+        myCardEl.style.borderColor = me.colorHex;
+        myCardEl.classList.toggle('bankrupted', !!me.bankrupted);
+    }
 
-    document.getElementById('my-name-display').innerText = `${me.name}${me.isHost ? ' (방장)' : ''}${statusSuffix}`;
-    document.getElementById('my-order-display').innerText = `${me.order}순서`;
-    document.getElementById('my-money-display').innerText = me.bankrupted ? '파산 탈락' : `${me.money.toLocaleString()}만`;
+    const myNameEl = document.getElementById('my-name-display');
+    const myOrderEl = document.getElementById('my-order-display');
+    const myMoneyEl = document.getElementById('my-money-display');
+    if (myNameEl) myNameEl.innerText = `${me.name}${statusSuffix}`;
+    if (myOrderEl) myOrderEl.innerText = `${me.order}순서`;
+    if (myMoneyEl) myMoneyEl.innerText = me.bankrupted ? '파산 탈락' : `${(me.money || 0).toLocaleString()}만`;
 
-    const slotOwner = turnPlayer;
+    const slotOwner = turnPlayer || me;
+    const slotPassives = Array.isArray(slotOwner.passives) ? slotOwner.passives : [];
+    const slotHolds = Array.isArray(slotOwner.holds) ? slotOwner.holds : [];
+    const canUseMyHolds = !isBotPlayer(slotOwner) && !isBusy && !isGameOver;
     const myAugListEl = document.getElementById('my-augments-list');
-    document.getElementById('my-aug-count').innerText = `${slotOwner.name} · 패시브 ${slotOwner.passives.length}/${MAX_PASSIVES} · 보유 ${slotOwner.holds.length}/${MAX_HOLDS}`;
-
-    let html = typeof getRouletteStatusSummaryHtml === 'function' ? getRouletteStatusSummaryHtml() : '';
-    html += `<div class="aug-sub-title">🛡️ 패시브 슬롯 (${slotOwner.passives.length}/${MAX_PASSIVES})</div>`;
-    if (slotOwner.passives.length === 0) {
-        html += `<div class="empty-aug-hint" style="padding:4px 6px;">장착된 패시브 증강이 없습니다.</div>`;
-    } else {
-        html += slotOwner.passives.map((aug) => `
-            <div class="my-aug-card ${aug.tier}">
-                <div class="my-aug-top">
-                    <span class="my-aug-name">${aug.name}</span>
-                    <div class="my-aug-badges">
-                        <span class="my-aug-tier-tag">${AUGMENT_TIER_LABEL[aug.tier]} · 패시브</span>
-                    </div>
-                </div>
-                <div class="my-aug-desc">${aug.desc}</div>
-            </div>
-        `).join('');
+    const myAugCountEl = document.getElementById('my-aug-count');
+    if (myAugCountEl) {
+        myAugCountEl.innerText = `${slotOwner.name} · 패시브 ${slotPassives.length}/${MAX_PASSIVES} · 보유 ${slotHolds.length}/${MAX_HOLDS}`;
     }
 
-    html += `<div class="aug-sub-title" style="margin-top:4px;">🃏 보유 카드 (${slotOwner.holds.length}/${MAX_HOLDS})</div>`;
-    if (slotOwner.holds.length === 0) {
-        html += `<div class="empty-aug-hint" style="padding:4px 6px;">보유 중인 증강 카드가 없습니다.</div>`;
-    } else {
-        html += slotOwner.holds.map((aug, idx) => `
-            <div class="my-aug-card ${aug.tier}">
-                <div class="my-aug-top">
-                    <span class="my-aug-name">${aug.name}</span>
-                    <div class="my-aug-badges">
-                        <span class="my-aug-tier-tag">${AUGMENT_TIER_LABEL[aug.tier]}</span>
-                        <button type="button" class="use-hold-btn" onclick="useHoldAugment(${idx})">사용</button>
+    if (myAugListEl) {
+        let html = typeof getRouletteStatusSummaryHtml === 'function' ? getRouletteStatusSummaryHtml() : '';
+        html += `<div class="aug-sub-title">🛡️ 패시브 슬롯 (${slotPassives.length}/${MAX_PASSIVES})</div>`;
+        if (slotPassives.length === 0) {
+            html += `<div class="empty-aug-hint" style="padding:4px 6px;">장착된 패시브 증강이 없습니다.</div>`;
+        } else {
+            html += slotPassives.map((aug) => `
+                <div class="my-aug-card ${aug.tier}">
+                    <div class="my-aug-top">
+                        <span class="my-aug-name">${aug.name}</span>
+                        <div class="my-aug-badges">
+                            <span class="my-aug-tier-tag">${AUGMENT_TIER_LABEL[aug.tier]} · 패시브</span>
+                        </div>
                     </div>
+                    <div class="my-aug-desc">${aug.desc}</div>
                 </div>
-                <div class="my-aug-desc">${aug.desc}</div>
-            </div>
-        `).join('');
-    }
+            `).join('');
+        }
 
-    myAugListEl.innerHTML = html;
+        html += `<div class="aug-sub-title" style="margin-top:4px;">🃏 보유 카드 (${slotHolds.length}/${MAX_HOLDS})</div>`;
+        if (slotHolds.length === 0) {
+            html += `<div class="empty-aug-hint" style="padding:4px 6px;">보유 중인 증강 카드가 없습니다.</div>`;
+        } else {
+            html += slotHolds.map((aug, idx) => `
+                <div class="my-aug-card ${aug.tier}">
+                    <div class="my-aug-top">
+                        <span class="my-aug-name">${aug.name}</span>
+                        <div class="my-aug-badges">
+                            <span class="my-aug-tier-tag">${AUGMENT_TIER_LABEL[aug.tier]}</span>
+                            <button type="button" class="use-hold-btn" ${canUseMyHolds ? '' : 'disabled'} onclick="useHoldAugment(${idx})">사용</button>
+                        </div>
+                    </div>
+                    <div class="my-aug-desc">${aug.desc}</div>
+                </div>
+            `).join('');
+        }
+
+        myAugListEl.innerHTML = html;
+    }
 
     const fixedSlotsHtml = [0, 1, 2]
         .map((slotIdx) => renderOpponentSlot(opponents[slotIdx] || null))
         .join('');
 
     const oppContainer = document.getElementById('opponents-container');
-    oppContainer.innerHTML = `
-        <div class="panel-section-title">상대 플레이어 (${opponents.length}/3명)</div>
-        <div class="opponents-cards-wrap">
-            ${fixedSlotsHtml}
-        </div>
-    `;
+    if (oppContainer) {
+        oppContainer.innerHTML = `
+            <div class="panel-section-title">AI 상대 플레이어 (${opponents.length}/3명)</div>
+            <div class="opponents-cards-wrap">
+                ${fixedSlotsHtml}
+            </div>
+        `;
+    }
 
     updateTurnBanner();
 }
@@ -510,33 +635,8 @@ function openTileModal({ title, desc, actions = [], doorTiles = null, augChoices
     });
 
     modalEl.classList.add('open');
+    scheduleBotModalAction({ actions, doorTiles, augChoices });
 }
-
-const socket = io(SERVER_URL);
-socket.on('connect', () => {
-    if (roomCode !== 'TEST') {
-        socket.emit('joinGameSession', { roomCode, nickname: myNickname });
-    }
-});
-
-socket.on('gameSessionSynced', ({ players }) => {
-    if (players && players.length > 0 && !isBusy) {
-        gamePlayers = createInitialGamePlayers(players);
-        currentTurnOrder = 1;
-        isGameOver = false;
-        miracleUsedPlayerIds.clear();
-        miracleSelectedInGame = false;
-        redCarpetTiles.clear();
-        if (typeof resetRouletteState === 'function') resetRouletteState();
-        renderSidePanels(gamePlayers);
-        if (activeBoardScene) {
-            activeBoardScene.rebuildRedCarpets();
-            activeBoardScene.rebuildPropertyVisuals();
-            activeBoardScene.rebuildPawns();
-            activeBoardScene.runInitialRouletteIfNeeded();
-        }
-    }
-});
 
 function returnToLobby() {
     playSfx('playClick');
@@ -1364,7 +1464,7 @@ class ChaosBoardScene extends Phaser.Scene {
         });
     }
 
-    refreshAllPawnPositions(skipPlayerId = null) {
+    refreshAllPawnPositions() {
         this.rebuildPawns();
     }
 
@@ -1534,7 +1634,13 @@ class ChaosBoardScene extends Phaser.Scene {
                 isBusy = false;
                 renderSidePanels(gamePlayers);
                 updateTurnBanner();
+                triggerBotTurnIfNeeded();
             });
+        } else {
+            isBusy = false;
+            renderSidePanels(gamePlayers);
+            updateTurnBanner();
+            triggerBotTurnIfNeeded();
         }
     }
 
@@ -1566,7 +1672,7 @@ class ChaosBoardScene extends Phaser.Scene {
             color: '#16a085'
         }).setOrigin(0.5);
 
-        this.add.text(size / 2, size / 2 + 18, '도파민 폭발 파티 보드게임', {
+        this.add.text(size / 2, size / 2 + 18, '도파민 폭발 파티 보드게임 (AI 1인 모드)', {
             fontFamily: 'Jua',
             fontSize: '18px',
             color: '#566573'
@@ -1637,7 +1743,7 @@ class ChaosBoardScene extends Phaser.Scene {
         this.pawnLayer.setDepth(30);
         this.rebuildPawns();
 
-        this.time.delayedCall(80, () => {
+        this.time.delayedCall(120, () => {
             this.runInitialRouletteIfNeeded();
         });
     }
@@ -1663,7 +1769,7 @@ function tryBlockNegativeEffect(targetPlayer, attackerName, effectLabel) {
         if (activeBoardScene) activeBoardScene.rebuildPawns();
         return `${targetPlayer.name}님의 [빛의 결계]가 ${attackerName}의 [${effectLabel}] 효과를 막아냈습니다! (남은 결계 ${targetPlayer.barrierCount}회)`;
     }
-    const shieldIdx = targetPlayer.holds.findIndex((h) => h.id === 's_shield');
+    const shieldIdx = (targetPlayer.holds || []).findIndex((h) => h.id === 's_shield');
     if (shieldIdx >= 0) {
         targetPlayer.holds.splice(shieldIdx, 1);
         renderSidePanels(gamePlayers);
@@ -1674,7 +1780,7 @@ function tryBlockNegativeEffect(targetPlayer, attackerName, effectLabel) {
 
 function isMiracleAvailableInPool() {
     if (miracleSelectedInGame) return false;
-    const alreadyHeld = gamePlayers.some((p) => !p.bankrupted && p.holds.some((h) => h.id === 'p_miracle'));
+    const alreadyHeld = gamePlayers.some((p) => !p.bankrupted && (p.holds || []).some((h) => h.id === 'p_miracle'));
     return !alreadyHeld;
 }
 
@@ -1690,7 +1796,7 @@ function pickWeightedAugment(candidates) {
 
 function drawTwoAugments(player, tier, excludeIds = []) {
     const pool = AUGMENT_POOL[tier] || AUGMENT_POOL.silver;
-    const equippedPassiveIds = new Set(player.passives.map((p) => p.id));
+    const equippedPassiveIds = new Set((player.passives || []).map((p) => p.id));
     const miracleBlocked = !isMiracleAvailableInPool();
 
     let candidates = pool.filter((a) => {
@@ -1720,6 +1826,9 @@ function drawTwoAugments(player, tier, excludeIds = []) {
 }
 
 function openAugmentSelectionModal(player, tier, onDone, rerollsLeft = null) {
+    player.holds = Array.isArray(player.holds) ? player.holds : [];
+    player.passives = Array.isArray(player.passives) ? player.passives : [];
+
     const rerollIdx = player.holds.findIndex((h) => h.id === 's_reroll');
     const availableRerolls = rerollsLeft !== null
         ? rerollsLeft
@@ -1757,6 +1866,9 @@ function openAugmentSelectionModal(player, tier, onDone, rerollsLeft = null) {
 }
 
 function applyChosenAugment(player, aug, onDone) {
+    player.holds = Array.isArray(player.holds) ? player.holds : [];
+    player.passives = Array.isArray(player.passives) ? player.passives : [];
+
     if (aug.id === 'p_miracle') {
         miracleSelectedInGame = true;
     }
@@ -2116,9 +2228,10 @@ function executeInstantAugment(player, aug, onDone) {
 }
 
 function useHoldAugment(holdIndex) {
-    if (isBusy || isGameOver) return;
+    if (isBusy || isGameOver || !isMyTurnNow()) return;
     playSfx('playClick');
     const player = getCurrentTurnPlayer();
+    player.holds = Array.isArray(player.holds) ? player.holds : [];
     const aug = player.holds[holdIndex];
     if (!aug) return;
 
@@ -2300,6 +2413,7 @@ function completeTurnStep(player, { allowDouble = false, isDouble = false, statu
         isBusy = false;
         renderSidePanels(gamePlayers);
         updateTurnBanner(statusMsg || `🎲 더블! ${player.order}순서(${player.name})님 한 번 더 굴리세요!`);
+        triggerBotTurnIfNeeded();
         return;
     }
 
@@ -2312,12 +2426,16 @@ function completeTurnStep(player, { allowDouble = false, isDouble = false, statu
             if (checkWinnerIfSingleSurvivor()) return;
             const alive = getAlivePlayers();
             const currentIdx = alive.findIndex((p) => p.id === player.id);
-            const nextPlayer = alive.length > 0 ? alive[(currentIdx + 1) % alive.length] : gamePlayers[0];
-            currentTurnOrder = nextPlayer.order;
+            const nextPlayer = alive.length > 0
+                ? alive[(currentIdx + 1) % alive.length]
+                : gamePlayers[0];
 
+            currentTurnOrder = nextPlayer.order;
             isBusy = false;
+
             renderSidePanels(gamePlayers);
-            updateTurnBanner(`${statusMsg || `다음 ${nextPlayer.order}순서(${nextPlayer.name}) 턴`}${taxNote}`);
+            updateTurnBanner();
+            triggerBotTurnIfNeeded();
         };
 
         if (typeof recordPlayerTurnCompletedAndCheckRound === 'function') {
@@ -2339,6 +2457,9 @@ function handleTileLanding(player, tile, moveMeta = {}) {
         completeTurnStep(player, { allowDouble: false, isDouble: false });
         return;
     }
+
+    player.holds = Array.isArray(player.holds) ? player.holds : [];
+    player.passives = Array.isArray(player.passives) ? player.passives : [];
 
     const { salaryReceived = 0, carpetRobbed = 0, isDouble = false, allowDouble = true } = moveMeta;
     const extraLines = [];
@@ -2541,6 +2662,7 @@ function handleTileLanding(player, tile, moveMeta = {}) {
         }
 
         const owner = getPlayerById(tile.ownerId);
+        if (owner) owner.holds = Array.isArray(owner.holds) ? owner.holds : [];
         const baseToll = calculatePropertyToll(tile, owner);
         const ownerName = owner ? owner.name : '다른 플레이어';
 
@@ -2717,28 +2839,16 @@ const die2El = document.getElementById('die-2');
 const die3El = document.getElementById('die-3');
 const diceSumLabel = document.getElementById('dice-sum-label');
 
-rollDiceBtn.addEventListener('click', () => {
-    if (isBusy || isGameOver || !activeBoardScene) return;
-
+function runDiceAnimationWithValues({ d1, d2, d3 = 0, useTriple = false, isDouble = false, isTripleHit = false, totalSteps = 0 }) {
+    if (!activeBoardScene) return;
     const activePlayer = getCurrentTurnPlayer();
     if (!activePlayer || activePlayer.bankrupted) {
         checkWinnerIfSingleSurvivor();
         return;
     }
 
-    if (activePlayer.pendingDoor) {
-        playSfx('playClick');
-        openPendingDoorSelector(activePlayer);
-        return;
-    }
-
     isBusy = true;
     updateTurnBanner();
-
-    const useTriple = !!activePlayer.nextRollTriple || (typeof isRouletteTripleDice === 'function' && isRouletteTripleDice());
-    const forceDouble = !!activePlayer.nextRollDouble;
-    activePlayer.nextRollTriple = false;
-    activePlayer.nextRollDouble = false;
 
     die3El.style.display = useTriple ? 'flex' : 'none';
     [die1El, die2El, die3El].forEach((el) => {
@@ -2758,13 +2868,6 @@ rollDiceBtn.addEventListener('click', () => {
 
         if (tick >= totalTicks) {
             clearInterval(rollTimer);
-            const d1 = Math.floor(Math.random() * 6) + 1;
-            const d2 = forceDouble ? d1 : (Math.floor(Math.random() * 6) + 1);
-            const d3 = useTriple ? (Math.floor(Math.random() * 6) + 1) : 0;
-
-            const totalSteps = d1 + d2 + d3;
-            const isTripleHit = useTriple && (d1 === d2 && d2 === d3);
-            const isDouble = !useTriple ? (d1 === d2) : (d1 === d2 || d2 === d3 || d1 === d3);
 
             playSfx('playDiceResult', isDouble, isTripleHit);
 
@@ -2900,7 +3003,47 @@ rollDiceBtn.addEventListener('click', () => {
             finishNormalMoveOrEffects();
         }
     }, 65);
-});
+}
+
+function rollDiceForActivePlayer() {
+    if (isBusy || isGameOver || !activeBoardScene) return;
+
+    const activePlayer = getCurrentTurnPlayer();
+    if (!activePlayer || activePlayer.bankrupted) {
+        checkWinnerIfSingleSurvivor();
+        return;
+    }
+
+    if (activePlayer.pendingDoor) {
+        playSfx('playClick');
+        openPendingDoorSelector(activePlayer);
+        return;
+    }
+
+    const useTriple = !!activePlayer.nextRollTriple || (typeof isRouletteTripleDice === 'function' && isRouletteTripleDice());
+    const forceDouble = !!activePlayer.nextRollDouble;
+    activePlayer.nextRollTriple = false;
+    activePlayer.nextRollDouble = false;
+
+    const d1 = Math.floor(Math.random() * 6) + 1;
+    const d2 = forceDouble ? d1 : (Math.floor(Math.random() * 6) + 1);
+    const d3 = useTriple ? (Math.floor(Math.random() * 6) + 1) : 0;
+
+    const totalSteps = d1 + d2 + d3;
+    const isTripleHit = useTriple && (d1 === d2 && d2 === d3);
+    const isDouble = !useTriple ? (d1 === d2) : (d1 === d2 || d2 === d3 || d1 === d3);
+
+    runDiceAnimationWithValues({
+        d1, d2, d3, useTriple, isDouble, isTripleHit, totalSteps
+    });
+}
+
+if (rollDiceBtn) {
+    rollDiceBtn.addEventListener('click', () => {
+        if (!isMyTurnNow()) return;
+        rollDiceForActivePlayer();
+    });
+}
 
 function computeSafeBoardSize() {
     const stageEl = document.getElementById('board-center-stage');
