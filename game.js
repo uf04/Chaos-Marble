@@ -44,6 +44,7 @@ function createInitialGamePlayers(rawPlayers) {
             reviveCoins: 0,
             nextRollTriple: false,
             nextRollDouble: false,
+            consecutiveDoubles: 0,
             jailRelayLeft: 0,
             bankrupted: false
         };
@@ -106,6 +107,7 @@ function evaluateBankruptcyOrMiracle(player) {
         player.tileIndex = 0;
         player.jailTurns = 0;
         player.pendingDoor = false;
+        player.consecutiveDoubles = 0;
         playSfx('playAugmentSelect');
         if (activeBoardScene) {
             activeBoardScene.teleportPlayerToTile(player, 0, { grantLapSalary: false });
@@ -124,6 +126,7 @@ function evaluateBankruptcyOrMiracle(player) {
     player.pendingDoor = false;
     player.nextRollDouble = false;
     player.nextRollTriple = false;
+    player.consecutiveDoubles = 0;
     player.jailRelayLeft = 0;
 
     const soldCities = releasePlayerProperties(player);
@@ -177,6 +180,11 @@ function getPlayerSalary(player) {
     return BASE_SALARY;
 }
 
+function getPropertyPurchasePrice(tile) {
+    const rate = typeof getRoulettePropertyDiscountRate === 'function' ? getRoulettePropertyDiscountRate() : 0;
+    return Math.max(1, Math.round(tile.price * (1 - rate)));
+}
+
 function getCurrentTurnPlayer() {
     const found = gamePlayers.find((p) => p.order === currentTurnOrder);
     if (found && !found.bankrupted) return found;
@@ -199,10 +207,10 @@ function getMostExpensiveOwnedProperty(player) {
 }
 
 function getTileLineKey(tile) {
-    if (tile.y === 0) return 'right';
-    if (tile.x === 8) return 'top';
-    if (tile.y === 8) return 'left';
-    if (tile.x === 0) return 'bottom';
+    if (tile.y === 0) return 'bottom';
+    if (tile.x === 8) return 'left';
+    if (tile.y === 8) return 'top';
+    if (tile.x === 0) return 'right';
     return 'none';
 }
 
@@ -229,6 +237,13 @@ function getPropertyMultiplierBreakdown(tile, owner) {
             reasons.push(`라인독점 x${sameLineCount}`);
         }
     }
+    if (typeof getRouletteTollMultiplier === 'function') {
+        const rMult = getRouletteTollMultiplier(tile);
+        if (rMult !== 1) {
+            multiplier *= rMult;
+            reasons.push(`룰렛 x${rMult}`);
+        }
+    }
     return { multiplier, reasons, lineMonopolized };
 }
 
@@ -247,20 +262,23 @@ function updateTurnBanner(extraText = '') {
 
     rollBtn.classList.remove('door-mode');
 
+    const turnPrefix = `[${currentRoundTurn}턴 · ${getRoulettePhaseLabel()}] `;
+
     if (extraText) {
-        banner.innerText = extraText;
+        banner.innerText = extraText.startsWith('[') ? extraText : `${turnPrefix}${extraText}`;
     } else if (isBusy) {
-        banner.innerText = `${turnPlayer.order}순서(${turnPlayer.name}) 진행 중...`;
+        banner.innerText = `${turnPrefix}${turnPlayer.order}순서(${turnPlayer.name}) 진행 중...`;
     } else if (turnPlayer.pendingDoor) {
-        banner.innerText = `${turnPlayer.order}순서(${turnPlayer.name}) 어디로든 문 이동 턴!`;
+        banner.innerText = `${turnPrefix}${turnPlayer.order}순서(${turnPlayer.name}) 어디로든 문 이동 턴!`;
     } else if (turnPlayer.jailTurns > 0) {
-        banner.innerText = `${turnPlayer.order}순서(${turnPlayer.name}) 감옥 수감 중 (더블 시 탈출 · 남은 기회 ${turnPlayer.jailTurns}턴)`;
+        banner.innerText = `${turnPrefix}${turnPlayer.order}순서(${turnPlayer.name}) 감옥 수감 중 (더블 시 탈출 · 남은 기회 ${turnPlayer.jailTurns}턴)`;
     } else {
         const buffTags = [];
         if (turnPlayer.nextRollDouble) buffTags.push('확정 더블');
-        if (turnPlayer.nextRollTriple) buffTags.push('주사위 3개');
+        if (turnPlayer.nextRollTriple || isRouletteTripleDice()) buffTags.push('주사위 3개');
+        if (isRouletteReverseMove()) buffTags.push('역주행');
         const buffStr = buffTags.length > 0 ? ` [${buffTags.join(', ')}]` : '';
-        banner.innerText = `${turnPlayer.order}순서(${turnPlayer.name}) 턴${buffStr} · 주사위를 굴려주세요`;
+        banner.innerText = `${turnPrefix}${turnPlayer.order}순서(${turnPlayer.name}) 턴${buffStr} · 주사위를 굴려주세요`;
     }
 
     if (turnPlayer.pendingDoor) {
@@ -357,7 +375,8 @@ function renderSidePanels(players) {
     const myAugListEl = document.getElementById('my-augments-list');
     document.getElementById('my-aug-count').innerText = `${slotOwner.name} · 패시브 ${slotOwner.passives.length}/${MAX_PASSIVES} · 보유 ${slotOwner.holds.length}/${MAX_HOLDS}`;
 
-    let html = `<div class="aug-sub-title">🛡️ 패시브 슬롯 (${slotOwner.passives.length}/${MAX_PASSIVES})</div>`;
+    let html = typeof getRouletteStatusSummaryHtml === 'function' ? getRouletteStatusSummaryHtml() : '';
+    html += `<div class="aug-sub-title">🛡️ 패시브 슬롯 (${slotOwner.passives.length}/${MAX_PASSIVES})</div>`;
     if (slotOwner.passives.length === 0) {
         html += `<div class="empty-aug-hint" style="padding:4px 6px;">장착된 패시브 증강이 없습니다.</div>`;
     } else {
@@ -506,11 +525,13 @@ socket.on('gameSessionSynced', ({ players }) => {
         miracleUsedPlayerIds.clear();
         miracleSelectedInGame = false;
         redCarpetTiles.clear();
+        if (typeof resetRouletteState === 'function') resetRouletteState();
         renderSidePanels(gamePlayers);
         if (activeBoardScene) {
             activeBoardScene.rebuildRedCarpets();
             activeBoardScene.rebuildPropertyVisuals();
             activeBoardScene.rebuildPawns();
+            activeBoardScene.runInitialRouletteIfNeeded();
         }
     }
 });
@@ -1230,7 +1251,8 @@ class ChaosBoardScene extends Phaser.Scene {
 
             if (this.propertyDynamicLayer) {
                 const isOwned = !!owner;
-                const bottomValue = isOwned ? calculatePropertyToll(tile, owner) : tile.price;
+                const displayPrice = getPropertyPurchasePrice(tile);
+                const bottomValue = isOwned ? calculatePropertyToll(tile, owner) : displayPrice;
                 const bottomText = this.add.text(pos.centerX, pos.top + this.cellSize * 0.88, `${bottomValue}만`, {
                     fontFamily: 'Jua',
                     fontSize: isOwned ? '11.5px' : '10.5px',
@@ -1355,6 +1377,9 @@ class ChaosBoardScene extends Phaser.Scene {
             return;
         }
 
+        const reverse = typeof isRouletteReverseMove === 'function' ? isRouletteReverseMove() : false;
+        const delta = reverse ? -1 : 1;
+
         const isVipMover = hasPassive(player, 'p_vip');
         if (isVipMover) {
             redCarpetTiles.forEach((ownerId, idx) => {
@@ -1391,7 +1416,8 @@ class ChaosBoardScene extends Phaser.Scene {
             }
 
             const prevIndex = player.tileIndex || 0;
-            const nextIndex = (prevIndex + 1) % this.tiles32.length;
+            const len = this.tiles32.length;
+            const nextIndex = ((prevIndex + delta) % len + len) % len;
 
             if (nextIndex === 0) {
                 const sal = getPlayerSalary(player);
@@ -1497,6 +1523,19 @@ class ChaosBoardScene extends Phaser.Scene {
         });
     }
 
+    runInitialRouletteIfNeeded() {
+        if (typeof rouletteStartedOnGameStart !== 'undefined' && !rouletteStartedOnGameStart) {
+            rouletteStartedOnGameStart = true;
+            isBusy = true;
+            updateTurnBanner('게임 시작 룰렛 추첨 중...');
+            triggerRouletteSpin('game_start', getCurrentTurnPlayer(), () => {
+                isBusy = false;
+                renderSidePanels(gamePlayers);
+                updateTurnBanner();
+            });
+        }
+    }
+
     create() {
         activeBoardScene = this;
         const size = this.scale.width;
@@ -1595,6 +1634,10 @@ class ChaosBoardScene extends Phaser.Scene {
         this.pawnLayer = this.add.layer();
         this.pawnLayer.setDepth(30);
         this.rebuildPawns();
+
+        this.time.delayedCall(80, () => {
+            this.runInitialRouletteIfNeeded();
+        });
     }
 }
 
@@ -1603,6 +1646,7 @@ function sendPlayerToJail(targetPlayer) {
     const jailIdx = activeBoardScene.tiles32.findIndex((t) => t.cornerKey === 'jail');
     targetPlayer.jailTurns = 2;
     targetPlayer.pendingDoor = false;
+    targetPlayer.consecutiveDoubles = 0;
     playSfx('playJailAlarm');
     if (jailIdx >= 0) {
         activeBoardScene.teleportPlayerToTile(targetPlayer, jailIdx, { grantLapSalary: false });
@@ -1871,11 +1915,15 @@ function executeInstantAugment(player, aug, onDone) {
         }
 
         case 'g_roulette': {
-            openTileModal({
-                title: '🎰 룰렛 티켓 발동!',
-                desc: '카오스 룰렛을 1회 발동합니다. (룰렛 세부 효과는 추후 완성 예정)',
-                actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
-            });
+            if (typeof triggerRouletteSpin === 'function') {
+                triggerRouletteSpin('roulette_ticket', player, onDone);
+            } else {
+                openTileModal({
+                    title: '🎰 룰렛 티켓 발동!',
+                    desc: '카오스 룰렛을 1회 발동합니다.',
+                    actions: [{ label: '확인', variant: 'primary', onClick: onDone }]
+                });
+            }
             return;
         }
 
@@ -2253,14 +2301,35 @@ function completeTurnStep(player, { allowDouble = false, isDouble = false, statu
         return;
     }
 
-    const alive = getAlivePlayers();
-    const currentIdx = alive.findIndex((p) => p.id === player.id);
-    const nextPlayer = alive.length > 0 ? alive[(currentIdx + 1) % alive.length] : gamePlayers[0];
-    currentTurnOrder = nextPlayer.order;
+    player.consecutiveDoubles = 0;
 
-    isBusy = false;
-    renderSidePanels(gamePlayers);
-    updateTurnBanner(statusMsg || `다음 ${nextPlayer.order}순서(${nextPlayer.name}) 턴`);
+    const finishPlayerTurn = (taxNote = '') => {
+        if (checkWinnerIfSingleSurvivor()) return;
+
+        const proceedAfterRoundCheck = () => {
+            if (checkWinnerIfSingleSurvivor()) return;
+            const alive = getAlivePlayers();
+            const currentIdx = alive.findIndex((p) => p.id === player.id);
+            const nextPlayer = alive.length > 0 ? alive[(currentIdx + 1) % alive.length] : gamePlayers[0];
+            currentTurnOrder = nextPlayer.order;
+
+            isBusy = false;
+            renderSidePanels(gamePlayers);
+            updateTurnBanner(`${statusMsg || `다음 ${nextPlayer.order}순서(${nextPlayer.name}) 턴`}${taxNote}`);
+        };
+
+        if (typeof recordPlayerTurnCompletedAndCheckRound === 'function') {
+            recordPlayerTurnCompletedAndCheckRound(player, proceedAfterRoundCheck);
+        } else {
+            proceedAfterRoundCheck();
+        }
+    };
+
+    if (typeof applyPropertyTaxOnTurnEnd === 'function') {
+        applyPropertyTaxOnTurnEnd(player, finishPlayerTurn);
+    } else {
+        finishPlayerTurn('');
+    }
 }
 
 function handleTileLanding(player, tile, moveMeta = {}) {
@@ -2355,19 +2424,34 @@ function handleTileLanding(player, tile, moveMeta = {}) {
         }
 
         if (tile.cornerKey === 'roulette') {
-            openTileModal({
-                title: '🎰 카오스 룰렛',
-                desc: `${player.name}님이 카오스 룰렛에 도착했습니다. (룰렛 효과는 추후 완성 예정)${extraText}`,
-                actions: [{
-                    label: allowDouble && isDouble ? '한 번 더 굴리기' : '확인',
-                    variant: 'primary',
-                    onClick: () => completeTurnStep(player, {
-                        allowDouble,
-                        isDouble,
-                        statusMsg: allowDouble && isDouble ? '' : `${player.name} 카오스 룰렛 통과`
-                    })
-                }]
-            });
+            const finishRouletteTile = () => {
+                completeTurnStep(player, {
+                    allowDouble,
+                    isDouble,
+                    statusMsg: allowDouble && isDouble ? '' : `${player.name} 카오스 룰렛 발동`
+                });
+            };
+            if (extraText) {
+                openTileModal({
+                    title: '🎰 카오스 룰렛 칸 도착',
+                    desc: `${player.name}님이 카오스 룰렛 칸에 도착했습니다.${extraText}`,
+                    actions: [{
+                        label: '룰렛 돌리기',
+                        variant: 'primary',
+                        onClick: () => {
+                            if (typeof triggerRouletteSpin === 'function') {
+                                triggerRouletteSpin('roulette_tile', player, finishRouletteTile);
+                            } else {
+                                finishRouletteTile();
+                            }
+                        }
+                    }]
+                });
+            } else if (typeof triggerRouletteSpin === 'function') {
+                triggerRouletteSpin('roulette_tile', player, finishRouletteTile);
+            } else {
+                finishRouletteTile();
+            }
             return;
         }
     }
@@ -2385,15 +2469,16 @@ function handleTileLanding(player, tile, moveMeta = {}) {
 
     if (tile.type === 'property') {
         if (!tile.ownerId) {
-            const canAfford = player.money >= tile.price;
+            const buyPrice = getPropertyPurchasePrice(tile);
+            const canAfford = player.money >= buyPrice;
             const actions = [];
 
             if (canAfford) {
                 actions.push({
-                    label: `구매 (${tile.price}만)`,
+                    label: `구매 (${buyPrice}만)`,
                     variant: 'primary',
                     onClick: () => {
-                        player.money -= tile.price;
+                        player.money -= buyPrice;
                         tile.ownerId = player.id;
                         tile.ownerColorPhaser = player.colorPhaser;
                         tile.color = blendColorWithWhite(player.colorPhaser, 0.72);
@@ -2420,9 +2505,10 @@ function handleTileLanding(player, tile, moveMeta = {}) {
                 })
             });
 
+            const discountNote = buyPrice < tile.price ? ` (빈집털이 20% 할인 적용: 원가 ${tile.price}만 원)` : '';
             openTileModal({
                 title: `🏙️ ${tile.city} (${tile.landmark})`,
-                desc: `주인이 없는 땅입니다.\n구매 가격: ${tile.price}만 원 / 보유 자금: ${player.money}만 원${extraText}`,
+                desc: `주인이 없는 땅입니다.\n구매 가격: ${buyPrice}만 원${discountNote} / 보유 자금: ${player.money}만 원${extraText}`,
                 actions
             });
             return;
@@ -2647,7 +2733,7 @@ rollDiceBtn.addEventListener('click', () => {
     isBusy = true;
     updateTurnBanner();
 
-    const useTriple = !!activePlayer.nextRollTriple;
+    const useTriple = !!activePlayer.nextRollTriple || (typeof isRouletteTripleDice === 'function' && isRouletteTripleDice());
     const forceDouble = !!activePlayer.nextRollDouble;
     activePlayer.nextRollTriple = false;
     activePlayer.nextRollDouble = false;
@@ -2715,9 +2801,54 @@ rollDiceBtn.addEventListener('click', () => {
             const diceText = useTriple ? `${d1} + ${d2} + ${d3} = ${totalSteps}칸` : `${d1} + ${d2} = ${totalSteps}칸`;
             diceSumLabel.innerText = isTripleHit ? `${diceText} (트리플!)` : isDouble ? `${diceText} (더블!)` : diceText;
 
+            const finishNormalMoveOrEffects = () => {
+                if (activePlayer.bankrupted) {
+                    completeTurnStep(activePlayer, { allowDouble: false, isDouble: false });
+                    return;
+                }
+
+                if (isDouble) {
+                    activePlayer.consecutiveDoubles = (activePlayer.consecutiveDoubles || 0) + 1;
+                    const infiniteDouble = typeof isRouletteInfiniteDouble === 'function' && isRouletteInfiniteDouble();
+                    if (!infiniteDouble && activePlayer.consecutiveDoubles >= 3) {
+                        activePlayer.consecutiveDoubles = 0;
+                        sendPlayerToJail(activePlayer);
+                        renderSidePanels(gamePlayers);
+                        openTileModal({
+                            title: '🔒 연속 더블 3회 감옥 수감!',
+                            desc: `${activePlayer.name}님이 더블을 연속 3회 기록하여 감옥에 수감되었습니다.`,
+                            actions: [{
+                                label: '확인',
+                                variant: 'primary',
+                                onClick: () => completeTurnStep(activePlayer, { allowDouble: false, isDouble: false })
+                            }]
+                        });
+                        return;
+                    }
+                } else {
+                    activePlayer.consecutiveDoubles = 0;
+                }
+
+                updateTurnBanner(
+                    isDouble
+                        ? `🎲 더블! ${activePlayer.order}순서(${activePlayer.name}) · ${totalSteps}칸 이동! ${passiveBonusNotes.join(' ')}`
+                        : `${activePlayer.order}순서(${activePlayer.name}) · ${totalSteps}칸 이동! ${passiveBonusNotes.join(' ')}`
+                );
+
+                activeBoardScene.movePlayerClockwise(activePlayer, totalSteps, (moveMeta) => {
+                    const landedTile = activeBoardScene.tiles32[activePlayer.tileIndex];
+                    handleTileLanding(activePlayer, landedTile, {
+                        ...moveMeta,
+                        isDouble,
+                        allowDouble: true
+                    });
+                });
+            };
+
             if (activePlayer.jailTurns > 0) {
                 if (isDouble) {
                     activePlayer.jailTurns = 0;
+                    activePlayer.consecutiveDoubles = 0;
                     triggerJailRelayIfNeeded(activePlayer);
                     renderSidePanels(gamePlayers);
                     updateTurnBanner(`🎉 더블! ${activePlayer.name} 감옥 탈출! ${totalSteps}칸 이동!`);
@@ -2759,20 +2890,12 @@ rollDiceBtn.addEventListener('click', () => {
                 return;
             }
 
-            updateTurnBanner(
-                isDouble
-                    ? `🎲 더블! ${activePlayer.order}순서(${activePlayer.name}) · ${totalSteps}칸 이동! ${passiveBonusNotes.join(' ')}`
-                    : `${activePlayer.order}순서(${activePlayer.name}) · ${totalSteps}칸 이동! ${passiveBonusNotes.join(' ')}`
-            );
+            if (typeof isRouletteFourPenaltyActive === 'function' && isRouletteFourPenaltyActive() && totalSteps === 4) {
+                handleFourDiceSumPenalty(activePlayer, finishNormalMoveOrEffects);
+                return;
+            }
 
-            activeBoardScene.movePlayerClockwise(activePlayer, totalSteps, (moveMeta) => {
-                const landedTile = activeBoardScene.tiles32[activePlayer.tileIndex];
-                handleTileLanding(activePlayer, landedTile, {
-                    ...moveMeta,
-                    isDouble,
-                    allowDouble: true
-                });
-            });
+            finishNormalMoveOrEffects();
         }
     }, 65);
 });
